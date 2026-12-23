@@ -1,0 +1,148 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { and, eq, sql } from "drizzle-orm";
+import * as s from "@/server/db/schema";
+import type { Orm } from "@/server/db/tenant-db";
+import { balances, issueChallans, lateFeeCandidates, paidByChallan, recordPrint, runLateFees, updateDraft, voidChallan } from "@/server/services/challans";
+import { adjustLedger, decidePayment, reversePayment } from "@/server/services/payments";
+import { saveTemplate, latestVersion } from "@/server/services/templates";
+import { saveSettings } from "@/server/services/config";
+import { changeFees, linkFamily, unlinkFamily } from "@/server/services/students";
+import { layoutChallan } from "@/lib/docs/layout";
+import { renderPdf } from "@/lib/docs/pdf";
+import { challanStatus } from "@/lib/fees";
+import { admit, generate, issued, openDb, pay, proof, school, type School } from "./helpers";
+
+let db: Awaited<ReturnType<typeof openDb>>, orm: Orm, h: School, st: string;
+beforeAll(async () => { db = await openDb(); orm = db.orm; });
+afterAll(() => db.close());
+beforeEach(async () => { h = await school(orm); st = await admit(h); });
+const bal = async (id = st) => (await balances(h.owner, [id])).get(id) ?? 0;
+const status = async (id: string) => challanStatus(await h.owner.db.get(s.challans, id), (await paidByChallan(h.owner, [id])).get(id) ?? 0, h.owner.today);
+
+describe("challans", () => {
+  it("never generates a second challan for the same student and month", async () => {
+    expect((await generate(h)).created).toBe(1);
+    const again = await generate(h); expect(again.created).toBe(0); expect(again.skipped[0].reason).toMatch(/Already/);
+    const c = (await h.owner.db.list(s.challans))[0];
+    await expect(h.owner.db.batch([h.owner.db.insert(s.challans, { ...c, id: "dup" })])).rejects.toThrow(/UNIQUE/i);
+  });
+  it("numbers issued challans in order with no duplicates under concurrency", async () => {
+    for (let i = 0; i < 5; i++) await admit(h, { name: `Child ${i}` });
+    await generate(h); const ids = (await h.owner.db.list(s.challans)).map((c) => c.id);
+    await Promise.all(ids.map((id) => issueChallans(h.owner, [id])));
+    expect((await h.owner.db.list(s.challans)).map((c) => c.number).sort()).toEqual([1, 2, 3, 4, 5, 6].map((n) => `CH-2026-000${n}`));
+  });
+  it("issuing twice posts one charge", async () => { const c = await issued(h, st); expect(await issueChallans(h.owner, [c.id])).toBe(0); expect(await bal()).toBe(450000); });
+  it("edits drafts, and freezes issued ones in the service and in the database", async () => {
+    await generate(h); const d = (await h.owner.db.list(s.challans))[0], edit = { challanId: d.id, dueDate: "2026-12-25", templateId: d.templateId, includePrevious: true, notes: null, lines: [{ componentId: null, label: "Tuition", glLabel: "T", amountPaisa: 500000 }], discounts: [] };
+    await updateDraft(h.owner, edit); await issueChallans(h.owner, [d.id]); expect(await bal()).toBe(500000);
+    await expect(updateDraft(h.owner, edit)).rejects.toThrow(/Void it/);
+    for (const q of ["net_paisa = 1", "snapshot = '{}'", "number = 'X'", "lines = '[]'", "due_date = '2030-01-01'", "lifecycle = 'DRAFT'"]) await expect(db.d1.prepare(`update challans set ${q} where id = ?`).bind(d.id).run()).rejects.toThrow(/never changes/);
+    await expect(db.d1.prepare("delete from challans where id = ?").bind(d.id).run()).rejects.toThrow(/never deleted/);
+  });
+  it("reprints match the original after the school, student and template all change", async () => {
+    const c = await issued(h, st), v = await h.owner.db.get(s.templateVersions, c.templateVersionId!), first = JSON.stringify(layoutChallan(v.config, c.snapshot!, c.number!));
+    await saveTemplate(h.owner, c.templateId, { ...v.config, title: "Changed", accent: "#8a2f2b" }, "New name");
+    await orm.update(s.tenants).set({ name: "Renamed" }).where(eq(s.tenants.id, h.tenantId)); await h.owner.db.batch([h.owner.db.update(s.students, { name: "Renamed" }, eq(s.students.id, st))]);
+    const c2 = await h.owner.db.get(s.challans, c.id), v2 = await h.owner.db.get(s.templateVersions, c2.templateVersionId!);
+    expect(JSON.stringify(layoutChallan(v2.config, c2.snapshot!, c2.number!))).toBe(first); expect((await latestVersion(h.owner, c.templateId)).version).toBe(2);
+    expect([...(await recordPrint(h.owner, [c.id]))]).toEqual([]); expect([...(await recordPrint(h.owner, [c.id]))]).toEqual([c.id]);
+    expect(JSON.stringify(layoutChallan(v2.config, c2.snapshot!, c2.number!, { duplicate: true }))).toContain("Duplicate");
+    expect((await renderPdf(layoutChallan(v2.config, c2.snapshot!, c2.number!), async () => null, "x")).slice(0, 4)).toEqual(new Uint8Array([37, 80, 68, 70]));
+  });
+  it("voids and reissues with a new number, leaving the original alone", async () => {
+    const c = await issued(h, st), next = await voidChallan(h.owner, { challanId: c.id, reason: "Wrong fee", reissue: true });
+    expect(await bal()).toBe(0); await issueChallans(h.owner, [next!]);
+    const [a, b] = [await h.owner.db.get(s.challans, c.id), await h.owner.db.get(s.challans, next!)];
+    expect(a.lifecycle).toBe("VOID"); expect(a.snapshot).toEqual(c.snapshot); expect(b.number).not.toBe(a.number); expect(await bal()).toBe(450000);
+  });
+  it("carries the previous balance on the challan without billing it twice", async () => {
+    await issued(h, st, { month: "2026-11", dueDate: "2026-11-10" }); const c = await issued(h, st);
+    expect(c.snapshot!.previousPaisa).toBe(450000); expect(c.snapshot!.totalPaisa).toBe(900000); expect(await bal()).toBe(900000);
+  });
+});
+describe("payments", () => {
+  it("derives status from partial and multiple payments", async () => {
+    const c = await issued(h, st); expect(await status(c.id)).toBe("UNPAID");
+    await pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 100000 }); expect(await status(c.id)).toBe("PARTIAL"); expect(await bal()).toBe(350000);
+    await pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 200000 }); await pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 150000 });
+    expect(await status(c.id)).toBe("PAID"); expect(await bal()).toBe(0); expect(await h.owner.db.sum(s.cashbook, s.cashbook.amountPaisa)).toBe(450000);
+    await expect(pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 1 })).rejects.toThrow(/owes nothing/);
+  });
+  it("has no way to become paid without a payment", async () => {
+    const c = await issued(h, st);
+    await expect(h.owner.db.batch([h.owner.db.insert(s.allocations, { id: "x", paymentId: "none", challanId: c.id, amountPaisa: 450000 })])).rejects.toThrow();
+    await expect(h.owner.db.batch([h.owner.db.insert(s.ledger, { id: "x", studentId: st, sessionId: h.sess.id, type: "PAYMENT", kind: "payment", amountPaisa: -450000, paymentId: "none", onceKey: "x", month: "2026-12", date: "2026-12-15", note: "", userId: "u" })])).rejects.toThrow();
+    await adjustLedger(h.owner, { studentId: st, direction: "reduce", amountPaisa: 450000, reason: "Waiver" }); expect(await status(c.id)).toBe("UNPAID");
+  });
+  it("requires proof to mark as paid, even in cash", async () => {
+    const c = await issued(h, st); await expect(pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 450000, manual: true })).rejects.toThrow(/proof/);
+    await pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 450000, manual: true, proofFileId: await proof(h.owner) }); expect(await status(c.id)).toBe("PAID");
+  });
+  it("needs reference and proof for bank methods and rejects a reused reference", async () => {
+    const c = await issued(h, st), base = { studentId: st, challanId: c.id, amountPaisa: 1000, methodId: h.method("JazzCash") };
+    await expect(pay(h, h.owner, base)).rejects.toThrow(/reference/); await expect(pay(h, h.owner, { ...base, reference: "TX1" })).rejects.toThrow(/proof/);
+    await pay(h, h.owner, { ...base, reference: "TX1", proofFileId: await proof(h.owner) }); await expect(pay(h, h.owner, { ...base, reference: "TX1", proofFileId: await proof(h.owner) })).rejects.toThrow(/already used/);
+  });
+  it("sends large payments to a different approver and posts nothing until then", async () => {
+    const big = await admit(h, { name: "Big", items: [{ componentId: h.comp("Monthly tuition"), amountPaisa: 6_000_000 }] }), c = await issued(h, big), acc = await h.as("accountant");
+    await expect(pay(h, await h.as("collector"), { studentId: big, challanId: c.id, amountPaisa: 6_000_000 })).rejects.toThrow(/role/);
+    const p = await pay(h, acc, { studentId: big, challanId: c.id, amountPaisa: 6_000_000 }); expect(p.state).toBe("PENDING"); expect(await status(c.id)).toBe("UNPAID"); expect(await bal(big)).toBe(6_000_000);
+    await expect(decidePayment(acc, p.id, true, null)).rejects.toThrow(/cannot approve/); await expect(voidChallan(h.owner, { challanId: c.id, reason: "test", reissue: false })).rejects.toThrow(/waiting/);
+    await decidePayment(h.owner, p.id, true, null); expect(await status(c.id)).toBe("PAID"); expect((await h.owner.db.get(s.payments, p.id)).receiptNo).toBe("RCPT-2026-0001");
+    await expect(decidePayment(await h.as("accountant"), p.id, true, null)).rejects.toThrow(/already decided/);
+  });
+  it("a race between approve and reject has one winner", async () => {
+    const big = await admit(h, { name: "Big", items: [{ componentId: h.comp("Monthly tuition"), amountPaisa: 6_000_000 }] }), c = await issued(h, big), p = await pay(h, await h.as("accountant"), { studentId: big, challanId: c.id, amountPaisa: 6_000_000 });
+    await Promise.allSettled([decidePayment(h.owner, p.id, true, null), decidePayment(h.owner, p.id, false, "No"), decidePayment(h.owner, p.id, true, null)]);
+    const state = (await h.owner.db.get(s.payments, p.id)).state; expect(await bal(big)).toBe(state === "POSTED" ? 0 : 6_000_000); expect(await h.owner.db.count(s.ledger, eq(s.ledger.paymentId, p.id))).toBe(state === "POSTED" ? 1 : 0);
+  });
+  it("two payments racing for the same balance cannot overpay", async () => {
+    const c = await issued(h, st), r = await Promise.allSettled([1, 2, 3].map(() => pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 300000 })));
+    expect(r.filter((x) => x.status === "fulfilled").length).toBe(1); expect(await bal()).toBe(150000); expect(await h.owner.db.sum(s.cashbook, s.cashbook.amountPaisa)).toBe(300000);
+  });
+  it("reverses once, restores the balance and keeps the original", async () => {
+    const c = await issued(h, st), p = await pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 450000 });
+    await expect(reversePayment(await h.as("collector"), p.id, "Bounced")).rejects.toThrow(/role/); await reversePayment(h.owner, p.id, "Bounced");
+    expect(await status(c.id)).toBe("UNPAID"); expect(await bal()).toBe(450000); expect(await h.owner.db.sum(s.cashbook, s.cashbook.amountPaisa)).toBe(0);
+    expect((await h.owner.db.get(s.payments, p.id)).receiptNo).toBeTruthy(); await expect(reversePayment(h.owner, p.id, "Again")).rejects.toThrow(/posted/);
+  });
+  it("writes nothing when any part of the batch fails", async () => {
+    const c = await issued(h, st), count = async () => [await h.owner.db.count(s.payments), await h.owner.db.count(s.ledger), await h.owner.db.count(s.cashbook), await h.owner.db.sum(s.counters, s.counters.value)], before = await count();
+    const n = h.owner.db.number("receipt", "RCPT-{NNNN}", "2026-12-15");
+    await expect(h.owner.db.batch([n.take, h.owner.db.insert(s.ledger, { id: "x", studentId: st, sessionId: h.sess.id, type: "CHARGE", kind: "challan", amountPaisa: 1, challanId: c.id, onceKey: "z", month: "2026-12", date: "2026-12-15", note: "", userId: "u" })])).rejects.toThrow();
+    expect(await count()).toEqual(before);
+  });
+  it("settles the chosen challan first, then the oldest", async () => {
+    const nov = await issued(h, st, { month: "2026-11", dueDate: "2026-11-10" }), dec = await issued(h, st);
+    await pay(h, h.owner, { studentId: st, challanId: dec.id, amountPaisa: 500000 }); expect(await status(dec.id)).toBe("PAID"); expect((await paidByChallan(h.owner, [nov.id])).get(nov.id)).toBe(50000);
+  });
+  it("ledger, cashbook and audit rows cannot be edited or deleted", async () => {
+    const c = await issued(h, st); await pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 1000 });
+    for (const t of ["ledger_entries", "cashbook_entries", "audit_log", "payment_allocations"]) { await expect(db.d1.prepare(`delete from ${t}`).run()).rejects.toThrow(/never deleted/); await expect(db.d1.prepare(`update ${t} set created_at = 1`).run()).rejects.toThrow(/never changed/); }
+  });
+});
+describe("fees", () => {
+  it("applies a change from its month forward and leaves earlier months alone", async () => {
+    await expect(changeFees(h.owner, { studentId: st, effectiveMonth: "2026-11", items: [], discounts: [], reason: "Late change" })).rejects.toThrow(/this month or later/);
+    await changeFees(h.owner, { studentId: st, effectiveMonth: "2027-01", items: [{ componentId: h.comp("Monthly tuition"), amountPaisa: 600000 }], discounts: [], reason: "Annual rise" });
+    expect((await issued(h, st)).netPaisa).toBe(450000); expect((await issued(h, st, { month: "2027-01", dueDate: "2027-01-10" })).netPaisa).toBe(600000);
+    const v = (await h.owner.db.list(s.feeVersions, { where: eq(s.feeVersions.effectiveMonth, "2027-01") }))[0]; expect(v.previous!.items[0].amountPaisa).toBe(450000); expect(v.reason).toBe("Annual rise");
+  });
+  it("charges a late fee once, and only when the rule is on", async () => {
+    await issued(h, st, { month: "2026-11", dueDate: "2026-11-10" }); expect(await lateFeeCandidates(h.owner)).toEqual([]);
+    await saveSettings(h.owner, orm, { lateFee: { enabled: true, type: "percentage", value: 200, graceDays: 5 } }, "settings.billing"); const o = await h.as("owner", h.owner.user.id);
+    expect(await runLateFees(o)).toBe(1); expect(await runLateFees(o)).toBe(0); expect(await bal()).toBe(459000);
+  });
+  it("discounts siblings by order among active children, and never links by itself", async () => {
+    await h.owner.db.batch([h.owner.db.update(s.discountTypes, { active: true }, eq(s.discountTypes.kind, "sibling"))]);
+    const two = await admit(h, { name: "Second", admissionDate: "2026-05-01" }); expect((await h.owner.db.get(s.students, two)).familyId).toBeNull();
+    await linkFamily(h.owner, { studentId: two, target: "stu-0001", reason: "Same father, confirmed" });
+    expect((await issued(h, two)).netPaisa).toBe(405000); expect((await issued(h, st)).netPaisa).toBe(450000);
+    await unlinkFamily(h.owner, two, "Entered by mistake"); expect((await h.owner.db.list(s.familyLinkHistory, { where: eq(s.familyLinkHistory.studentId, two) })).map((x) => x.action).sort()).toEqual(["link", "unlink"]);
+  });
+  it("audits sensitive actions", async () => {
+    const c = await issued(h, st), p = await pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 1000 }); await reversePayment(h.owner, p.id, "Test"); await voidChallan(h.owner, { challanId: c.id, reason: "Test", reissue: false });
+    const a = (await h.owner.db.list(s.auditLog, { where: and(sql`1=1`) })).map((x) => x.action); for (const k of ["student.admit", "challan.issue", "payment.record", "payment.reverse", "challan.void"]) expect(a).toContain(k);
+  });
+});

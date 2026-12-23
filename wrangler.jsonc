@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "maktab",
+  "account_id": "e8c568a5270962d213825cf0806de927",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "vars": { "BETTER_AUTH_URL": "https://maktab.maktabfees.workers.dev" },
+  "observability": { "enabled": true },
+  "d1_databases": [{ "binding": "DB", "database_name": "maktab", "database_id": "07bda41a-c582-41df-ba01-0dc9661a74e9", "migrations_dir": "migrations" }],
+  // R2 is the intended store. When the FILES binding is absent the app writes to FILES_KV instead.
+  // "r2_buckets": [{ "binding": "FILES", "bucket_name": "maktab-files" }],
+  "kv_namespaces": [{ "binding": "FILES_KV", "id": "b684d83e6cfd4cdf9381bd9a45579bdb" }]
+}
