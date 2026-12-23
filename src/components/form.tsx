@@ -41,6 +41,10 @@ export function Upload({ id, kind, onDone, value = "id", label = "Choose file", 
     <Button type="button" variant="outline" className="w-full justify-start font-normal" disabled={busy} onClick={() => ref.current?.click()}><Paperclip strokeWidth={1.5} /><span className="truncate">{busy ? "Uploading…" : name || label}</span></Button>
     {note && <p role="alert" className="mt-1 text-[13px] text-red">{note.text}</p>}</div>;
 }
+function Secret(p: React.ComponentProps<typeof Input>) {
+  const [show, setShow] = useState(false);
+  return <div className="relative"><Input {...p} type={show ? "text" : "password"} className="pr-16" /><button type="button" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)} className="absolute inset-y-0 right-0 rounded-md px-4 text-sm text-ink-2 hover:text-ink">{show ? "Hide" : "Show"}</button></div>;
+}
 export function Fields({ form, fields, idp }: { form: UseFormReturn<FieldValues>; fields: FieldDef[]; idp: string }) {
   const v = form.watch() as Values;
   return <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">{fields.filter((f) => !f.show || f.show(v)).map((f) => {
@@ -53,18 +57,19 @@ export function Fields({ form, fields, idp }: { form: UseFormReturn<FieldValues>
           : f.type === "file" ? <Upload id={id} kind={f.upload!} value={f.name.endsWith("Key") ? "key" : "id"} onDone={(x) => form.setValue(f.name, x, { shouldDirty: true, shouldValidate: !!err })} />
             : f.type === "money" ? <div className="relative"><span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-ink-3">Rs</span><Input inputMode="decimal" className="tabular pl-9" {...reg} {...aria} /></div>
               : f.type === "percent" ? <div className="relative"><Input inputMode="decimal" className="tabular pr-8" {...reg} {...aria} /><span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-ink-3">%</span></div>
-                : <Input type={f.type ?? "text"} autoComplete={f.autoComplete ?? (f.type === "password" ? "new-password" : "off")} {...reg} {...aria} />}{note}</div>;
+              : f.type === "password" ? <Secret autoComplete={f.autoComplete ?? "new-password"} {...reg} {...aria} />
+                : <Input type={f.type ?? "text"} autoComplete={f.autoComplete ?? "off"} {...reg} {...aria} />}{note}</div>;
   })}</div>;
 }
-export type FormProps = { schema: z.ZodType; fields: FieldDef[]; defaults: Values; action: (v: never) => Promise<Result<unknown>>; submit: string; done?: string; onDone?: (data: unknown) => void; wrap?: (v: unknown) => unknown; href?: string; children?: (form: UseFormReturn<FieldValues>) => React.ReactNode };
-export function SchemaForm({ schema, fields, defaults, action, submit, done, onDone, wrap, href, children }: FormProps) {
+export type FormProps = { schema: z.ZodType; fields: FieldDef[]; defaults: Values; action: (v: never) => Promise<Result<unknown>>; submit: string; busyLabel?: string; done?: string; onDone?: (data: unknown) => void; wrap?: (v: unknown) => unknown; href?: string; children?: (form: UseFormReturn<FieldValues>) => React.ReactNode };
+export function SchemaForm({ schema, fields, defaults, action, submit, busyLabel = "Saving…", done, onDone, wrap, href, children }: FormProps) {
   const form = useForm<FieldValues>({ resolver: zodResolver(schema as never) as never, defaultValues: defaults }), [error, setError] = useState(""), [busy, start] = useTransition(), router = useRouter(), idp = useId();
   const send = form.handleSubmit((values) => start(async () => {
     setError(""); const r = await action((wrap ? wrap(values) : values) as never);
     if (!r.ok) { setError(r.error); for (const [k, m] of Object.entries(r.fields ?? {})) form.setError(k.replace(/^data\./, ""), { message: m }); return; }
     if (done) toast(done); onDone?.(r.data); if (href) router.push(href.replace(":id", String((r.data as { id?: string })?.id ?? r.data)));
   }), (e) => { const list = Object.keys(e); if (!fields.some((f) => at(e, f.name))) setError(`Check ${list.join(", ")}`); });
-  return <form onSubmit={send} noValidate className="space-y-5">{error && <div role="alert"><Banner status="error" title={error} /></div>}<Fields form={form} fields={fields} idp={idp} />{children?.(form)}<Button type="submit" disabled={busy} className="min-w-32">{busy ? "Saving…" : submit}</Button></form>;
+  return <form onSubmit={send} noValidate className="space-y-5">{error && <div role="alert"><Banner status="error" title={error} /></div>}<Fields form={form} fields={fields} idp={idp} />{children?.(form)}<Button type="submit" disabled={busy} className="min-w-32">{busy ? busyLabel : submit}</Button></form>;
 }
 export function Modal({ trigger, title, text, children, wide, open, onOpenChange }: { trigger?: React.ReactNode; title: string; text?: string; children: React.ReactNode; wide?: boolean; open?: boolean; onOpenChange?: (o: boolean) => void }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>{trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}<DialogContent className={cn("max-h-[90dvh] overflow-y-auto", wide ? "sm:max-w-2xl" : "sm:max-w-lg")} {...(text ? {} : { "aria-describedby": undefined })}><DialogHeader><DialogTitle className="text-[19px] font-medium">{title}</DialogTitle>{text && <DialogDescription>{text}</DialogDescription>}</DialogHeader>{children}</DialogContent></Dialog>;
