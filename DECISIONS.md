@@ -33,7 +33,7 @@ Choices the specification did not settle, and why. Change any of them by changin
 - **The new challan design is a new template version.** Challans issued before it reprint exactly as they were.
 - **Payment details are frozen when a challan is issued,** like the student and the fees. Changing a QR code or WhatsApp number affects challans issued after that. To update an issued one, void and reissue it.
 - **An uploaded QR code is read before it is saved.** A picture without a readable code is refused, and a phone screenshot is cropped to the code. Maktab cannot tell whose account it belongs to, so scan it once.
-- **At most three QR codes print on a challan,** so each stays large enough to scan.
+- **There are two ways to pay, cash and online,** and one QR code, because any banking app can scan it. Bank transfer, JazzCash, Easypaisa and Other are archived in schools that had them, so past payments still show how they were made.
 - **Pre-printed forms do not print payment details,** because their boxes are fixed.
 - **Printing is limited to 60 challans at a time** to stay within Workers' limits.
 

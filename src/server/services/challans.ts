@@ -1,7 +1,7 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { draftSchema, GenerateInput, voidSchema } from "@/schemas";
-import type { ChallanSnapshot, PaymentBlock, SchoolBlock } from "@/lib/docs/data";
+import { onlinePayment, type ChallanSnapshot, type PaymentBlock, type SchoolBlock } from "@/lib/docs/data";
 import { addDays, formatDate, monthOf } from "@/lib/dates";
 import { computeCharges, versionFor } from "@/lib/fees";
 import { formatMoney, percentOf } from "@/lib/money";
@@ -94,9 +94,8 @@ export async function updateDraft(ctx: Ctx, i: z.output<typeof draftSchema>) {
 }
 /** The payment details a new challan is issued with. Copied into its snapshot, so later changes never reach it. */
 export async function paymentBlock(ctx: Ctx): Promise<PaymentBlock | undefined> {
-  const list = await ctx.db.list(s.paymentMethods, { where: eq(s.paymentMethods.active, true), orderBy: [asc(s.paymentMethods.sortOrder), asc(s.paymentMethods.createdAt)] }), w = ctx.settings.whatsapp;
-  const methods = list.flatMap((m) => { const qrKey = m.showQr ? m.qrKey : null; return m.showOnChallan || qrKey ? [{ name: m.name, title: m.showOnChallan ? m.accountTitle ?? "" : "", number: m.showOnChallan ? m.accountNumber ?? "" : "", qrKey }] : []; });
-  return methods.length || w.show ? { methods, whatsapp: w.show ? w.number : "" } : undefined;
+  const m = await ctx.db.find(s.paymentMethods, and(eq(s.paymentMethods.kind, "online"), eq(s.paymentMethods.active, true))!);
+  return m?.showQr && m.qrKey ? onlinePayment(m.qrKey, ctx.settings.whatsapp.number) : undefined;
 }
 export async function buildSnapshots(ctx: Ctx, list: (typeof s.challans.$inferSelect)[]): Promise<Map<string, ChallanSnapshot>> {
   const ids = [...new Set(list.map((c) => c.studentId))];

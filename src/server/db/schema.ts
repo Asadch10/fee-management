@@ -204,8 +204,11 @@ export const paymentMethods = sqliteTable("payment_methods", {
   id: id(), tenantId: tenant(),
   name: text("name").notNull(),
   accountId: text("account_id").notNull(),
+  /** Every school has one of each. Rows without a kind are archived methods from before, kept for past records. */
+  kind: text("kind", { enum: ["cash", "online"] }),
   requiresReference: bool("requires_reference"),
   requiresProof: bool("requires_proof"),
+  /** The next three are no longer used. */
   accountTitle: text("account_title"),
   accountNumber: text("account_number"),
   showOnChallan: bool("show_on_challan"),

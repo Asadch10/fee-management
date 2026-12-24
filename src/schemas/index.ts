@@ -38,13 +38,8 @@ export const discountSchema = z.object({
 });
 export const nameSchema = z.object({ name: text("a name", 60), active: z.boolean().default(true) });
 export const accountSchema = z.object({ name: text("a name", 60), kind: z.enum(["cash", "bank"]), active: z.boolean().default(true) });
-export const methodSchema = z.object({ name: text("a name", 60), accountId: id, requiresReference: z.boolean(), requiresProof: z.boolean(), active: z.boolean().default(true),
-  accountTitle: optional(80), accountNumber: optional(40), showOnChallan: z.boolean().default(false), qrKey: optional(200), showQr: z.boolean().default(false),
-}).superRefine((v, ctx) => {
-  if (v.showOnChallan && !v.accountNumber) ctx.addIssue({ code: "custom", path: ["accountNumber"], message: "Enter the number parents should pay to" });
-  if (v.showQr && !v.qrKey) ctx.addIssue({ code: "custom", path: ["qrKey"], message: "Upload the QR code first" });
-});
-export const whatsappSchema = z.object({ number: z.union([z.literal(""), phone]), show: z.boolean() }).refine((v) => !v.show || !!v.number, { path: ["number"], message: "Enter the WhatsApp number" });
+/** How parents pay: cash always, and online through one QR code. */
+export const waysToPaySchema = z.object({ online: z.boolean(), qrKey: optional(200), show: z.boolean(), whatsapp: z.union([z.literal(""), phone]) }).refine((v) => !v.online || !v.show || !!v.qrKey, { path: ["qrKey"], message: "Upload the QR code first" });
 export const customFieldSchema = z.object({
   target: z.enum(["student", "staff"]), label: text("a label", 60), type: z.enum(["text", "number", "date", "dropdown", "yesno"]),
   options: z.string().max(500).default("").transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean)).or(z.array(z.string())), required: z.boolean(), active: z.boolean().default(true),

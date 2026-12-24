@@ -5,11 +5,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import * as s from "@/server/db/schema";
 import type { Orm } from "@/server/db/tenant-db";
-import { balances, issueChallans, lateFeeCandidates, paidByChallan, recordPrint, runLateFees, updateDraft, voidChallan } from "@/server/services/challans";
+import { balances, issueChallans, lateFeeCandidates, paidByChallan, paymentBlock, recordPrint, runLateFees, updateDraft, voidChallan } from "@/server/services/challans";
 import { adjustLedger, decidePayment, reversePayment } from "@/server/services/payments";
 import { saveTemplate, latestVersion } from "@/server/services/templates";
-import { saveListItem, saveSettings } from "@/server/services/config";
+import { saveSettings, saveWaysToPay } from "@/server/services/config";
 import { changeFees, linkFamily, unlinkFamily } from "@/server/services/students";
+import { waysToPaySchema } from "@/schemas";
 import { layoutChallan } from "@/lib/docs/layout";
 import { renderPdf } from "@/lib/docs/pdf";
 import { challanStatus } from "@/lib/fees";
@@ -55,19 +56,21 @@ describe("challans", () => {
   });
   it("prints challans from before the redesign exactly as they were", async () => {
     const { design: _d, blocks: _b, pay: _p, words: _w, ...old } = DEFAULT_CONFIGS.challan, snap = sampleChallan({ name: "Iqra Model School", address: "Street 7, Gulberg, Lahore", phone: "042 3571 0000", email: "", logoKey: "a/logo/b.png", signatureKey: null });
-    expect(createHash("sha256").update(JSON.stringify(layoutChallan(old, snap, "CH-1"))).digest("hex")).toBe("c688f6edd07deb566b3a933efeb95f0e14e080a6e536013bd8cc263a789505d0");
+    expect(createHash("sha256").update(JSON.stringify(layoutChallan({ ...old, instructions: "Pay at the school office or by bank transfer before the due date. Bring this challan with you." }, snap, "CH-1"))).digest("hex")).toBe("c688f6edd07deb566b3a933efeb95f0e14e080a6e536013bd8cc263a789505d0");
   });
-  it("prints payment details, and an issued challan keeps the ones it had", async () => {
-    const o = h.owner, m = (await o.db.list(s.paymentMethods)).find((x) => x.name === "JazzCash")!, base = { name: m.name, accountId: m.accountId, requiresReference: true, requiresProof: true, active: true }, key = `${h.tenantId}/qr/one.png`;
-    await expect(saveListItem(o, "method", m.id, { ...base, showOnChallan: true })).rejects.toThrow(); await expect(saveListItem(o, "method", m.id, { ...base, showQr: true })).rejects.toThrow();
-    await expect(saveListItem(o, "method", m.id, { ...base, qrKey: "someone-else/qr/x.png", showQr: true })).rejects.toThrow(/Upload the QR code again/);
+  it("prints the online QR code, and an issued challan keeps the one it had", async () => {
+    const o = h.owner, key = `${h.tenantId}/qr/one.png`, again = async () => h.as("owner"), save = async (x: object) => saveWaysToPay(await again(), orm, waysToPaySchema.parse({ online: true, qrKey: null, show: false, whatsapp: "", ...x }));
+    expect(await paymentBlock(o)).toBeUndefined(); await expect(save({ show: true })).rejects.toThrow(/Upload the QR code first/);
+    await expect(save({ qrKey: "someone-else/qr/x.png", show: true })).rejects.toThrow(/Upload the QR code again/);
     await o.db.batch([o.db.insert(s.files, { id: "qr-1", key, kind: "qr", name: "qr.png", mime: "image/png", size: 1, hash: "h", uploadedBy: "u" })]);
-    await saveListItem(o, "method", m.id, { ...base, accountTitle: "School Account", accountNumber: "0300 1112223", showOnChallan: true, qrKey: key, showQr: true });
-    const c = await issued(h, await admit(h, { name: "Pays Online" })), v = (await o.db.get(s.templateVersions, c.templateVersionId!)).config, out = JSON.stringify(layoutChallan(v, c.snapshot!, c.number!));
-    expect(out).toContain("0300 1112223"); expect(out).toContain(key);
-    await saveListItem(o, "method", m.id, { ...base, accountNumber: "0999 9999999", showOnChallan: true, qrKey: null, showQr: false });
-    const again = await o.db.get(s.challans, c.id); expect(JSON.stringify(layoutChallan(v, again.snapshot!, again.number!))).toBe(out);
-    await saveListItem(o, "method", m.id, base);
+    await save({ qrKey: key, show: true, whatsapp: "0300 1112223" });
+    const st2 = await admit(h, { name: "Pays Online" }); await generate(h); const d = (await o.db.list(s.challans, { where: eq(s.challans.studentId, st2) }))[0]; await issueChallans(await again(), [d.id]);
+    const c = await o.db.get(s.challans, d.id), v = (await o.db.get(s.templateVersions, c.templateVersionId!)).config, out = JSON.stringify(layoutChallan(v, c.snapshot!, c.number!));
+    expect(out).toContain("0300 1112223"); expect(out).toContain(key); expect(out).toContain("Pay online");
+    await save({ online: false, qrKey: key, show: true, whatsapp: "0300 9999999" }); expect(await paymentBlock(await again())).toBeUndefined();
+    await expect(pay(h, o, { studentId: st2, challanId: c.id, amountPaisa: 1000, methodId: h.method("Online"), reference: "X" })).rejects.toThrow(/archived/);
+    const after = await o.db.get(s.challans, c.id); expect(JSON.stringify(layoutChallan(v, after.snapshot!, after.number!))).toBe(out);
+    await save({});
   });
   it("voids and reissues with a new number, leaving the original alone", async () => {
     const c = await issued(h, st), next = await voidChallan(h.owner, { challanId: c.id, reason: "Wrong fee", reissue: true });
@@ -99,7 +102,7 @@ describe("payments", () => {
     await pay(h, h.owner, { studentId: st, challanId: c.id, amountPaisa: 450000, manual: true, proofFileId: await proof(h.owner) }); expect(await status(c.id)).toBe("PAID");
   });
   it("needs reference and proof for bank methods and rejects a reused reference", async () => {
-    const c = await issued(h, st), base = { studentId: st, challanId: c.id, amountPaisa: 1000, methodId: h.method("JazzCash") };
+    const c = await issued(h, st), base = { studentId: st, challanId: c.id, amountPaisa: 1000, methodId: h.method("Online") };
     await expect(pay(h, h.owner, base)).rejects.toThrow(/reference/); await expect(pay(h, h.owner, { ...base, reference: "TX1" })).rejects.toThrow(/proof/);
     await pay(h, h.owner, { ...base, reference: "TX1", proofFileId: await proof(h.owner) }); await expect(pay(h, h.owner, { ...base, reference: "TX1", proofFileId: await proof(h.owner) })).rejects.toThrow(/already used/);
   });

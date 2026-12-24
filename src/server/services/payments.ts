@@ -6,7 +6,7 @@ import { monthOf } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { AppError, newId } from "@/lib/utils";
 import * as s from "../db/schema";
-import type { Stmt } from "../db/tenant-db";
+import { inList, type Stmt } from "../db/tenant-db";
 import { audit, commit, need, type Ctx } from "../context";
 import { balances, paidByChallan, schoolBlock } from "./challans";
 import { defaultTemplate } from "./templates";
@@ -54,7 +54,8 @@ export async function recordPayment(ctx: Ctx, i: z.output<typeof paymentSchema>)
   if (i.proofFileId && (await ctx.db.get(s.files, i.proofFileId, "Proof")).kind !== "proof") throw new AppError("Upload the proof again");
   if (i.manual && !i.challanId) throw new AppError("Choose the challan that was paid");
   if (i.challanId) { const c = await ctx.db.get(s.challans, i.challanId, "Challan"); if (c.lifecycle !== "ISSUED" || c.studentId !== student.id) throw new AppError("Payments go against an issued challan of this student"); }
-  if (i.reference && (await ctx.db.count(s.payments, and(eq(s.payments.methodId, method.id), eq(s.payments.reference, i.reference), sql`${s.payments.state} <> 'REJECTED'`)))) throw new AppError(`Reference ${i.reference} is already used for ${method.name}`, 409);
+  const same = method.kind === "online" ? (await ctx.db.list(s.paymentMethods)).filter((m) => m.kind !== "cash").map((m) => m.id) : [method.id]; // older bank and wallet methods count too
+  if (i.reference && (await ctx.db.count(s.payments, and(inList(s.payments.methodId, same), eq(s.payments.reference, i.reference), sql`${s.payments.state} <> 'REJECTED'`)))) throw new AppError(`Reference ${i.reference} is already used for ${method.name}`, 409);
   const waiting = await ctx.db.sum(s.payments, s.payments.amountPaisa, and(eq(s.payments.studentId, student.id), eq(s.payments.state, "PENDING"))), owed = ((await balances(ctx, [student.id])).get(student.id) ?? 0) - waiting;
   if (i.amountPaisa > owed) throw new AppError(owed > 0 ? `This is more than the ${formatMoney(owed)} still owed${waiting ? ", counting payments waiting for approval" : ""}` : "This student owes nothing right now", 409);
   const large = i.amountPaisa >= ctx.settings.approvalThresholdPaisa;

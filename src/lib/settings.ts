@@ -6,7 +6,7 @@ export type Settings = {
   lateFee: LateFeeRule; // value is paisa for fixed, bps for percentage
   dashboard: { cards: string[]; actions: string[] };
   checklistDismissed: boolean;
-  whatsapp: { number: string; show: boolean }; // where parents send proof of an online payment
+  whatsapp: { number: string }; // where parents send the receipt of an online payment
 };
 export const DASHBOARD_CARDS: Record<string, string> = {
   collected: "Collected this month", billed: "Billed this month", outstanding: "Outstanding", partial: "Partial payments",
@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lateFee: { enabled: false, type: "fixed", value: 500_00, graceDays: 5 },
   dashboard: { cards: ["collected", "billed", "outstanding", "partial", "students", "classes", "staff", "salariesPaid", "salariesPending", "expenses", "cash", "bank", "net"], actions: ["payment", "generate", "admit", "expense"] },
   checklistDismissed: false,
-  whatsapp: { number: "", show: false },
+  whatsapp: { number: "" },
 };
 export const DEFAULT_COMPONENTS = [
   ["Monthly tuition", "Tuition income", true], ["Admission fee", "Admission income", false], ["Annual charges", "Annual charges income", false],

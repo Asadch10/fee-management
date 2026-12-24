@@ -8,11 +8,11 @@ Live demo: https://maktab.maktabfees.workers.dev
 
 ## What it does
 
-- **Schools.** Each school registers itself and works in its own separate space. Names, logo, numbering, sessions, classes, fees, payment methods and roles are all set by the school.
+- **Schools.** Each school registers itself and works in its own separate space. Names, logo, numbering, sessions, classes, fees, ways to pay and roles are all set by the school.
 - **Students and families.** Admission with guardians, encrypted CNIC, photo and custom fields. Siblings are suggested from shared details, and a person confirms the link. Promotion, withdrawal and full history are kept.
 - **Fees.** Components, packages and discounts. A change to a student's fee takes effect from a chosen month, and earlier months keep the fee they had.
 - **Challans.** Generated for a class or the whole school as drafts, reviewed, then issued. An issued challan is frozen. A mistake is voided and reissued under a new number. Challans print as student, school and bank copies on one A4 sheet, or as a PDF.
-- **Payment details on the challan.** Upload the QR code from your banking app, or a screenshot of it, and Maktab finds the code and crops it. Switches decide which QR codes and account numbers print. A WhatsApp number for payment screenshots can print in small under them.
+- **Cash or online.** A school takes cash only, or cash and online. For online, upload one QR code from any bank or wallet, or a screenshot of it, and add a WhatsApp number for receipts. One switch prints both on the challan.
 - **Templates.** Edit colours, wording, fields and copies with a live preview. Every save is a new version, and old documents reprint with the version they were issued with.
 - **Payments.** Part payments, several payments per challan, reference numbers and proof. Payments above the school's limit wait for a second person. Receipts are numbered. A mistake is reversed, never edited.
 - **Fee recovery.** Who owes, for which months and since when, with filters, Excel and a printable defaulter list.

@@ -137,9 +137,21 @@ function challanCopy(c: TemplateConfig, s: ChallanSnapshot, number: string, copy
 /* The current design. The one above still prints every challan issued with an older template version, and pre-printed forms. */
 const sec = (c: TemplateConfig, k: string) => c.sections[k] ?? DEFAULT_CONFIGS.challan.sections[k] ?? "";
 function shrink(s: string, max: number, pt: number, min: number, bold = false) { let q = pt; while (q > min && textWidth(s, q, bold) > max) q -= 0.4; return { text: fit(s, max, q, bold), pt: q }; }
+/** One QR code, how to use it, and the WhatsApp number for the receipt. */
+function onlinePanel(p: Pen, c: TemplateConfig, pay: PaymentBlock, x: number, y: number, iw: number, k: number): number {
+  const q = Math.max(18, (c.pay?.qrMm ?? 26) * Math.max(k, 0.8)) / k, h = q + 5, tx = x + q + 6.5, tw = x + iw - tx - 3, scan = wrap(sec(c, "scan"), tw, 8).slice(0, 3), ask = pay.whatsapp ? wrap(sec(c, "receipt"), tw, 8).slice(0, 2) : [];
+  const num = shrink(pay.whatsapp, tw, 11, 7, true), tall = 4.6 + scan.length * 3.5 + (ask.length ? 1.6 + ask.length * 3.5 + 4 : 0); let cy = y + Math.max(2, (h - tall) / 2) + 3;
+  p.image(x + 2.5, y + 2.5, q, q, pay.methods[0].qrKey!, "start");
+  p.text(tx, cy, 10, fit(sec(c, "online"), tw, 10, true), { bold: true, color: p.accent }); cy += 4.6;
+  for (const l of scan) { p.text(tx, cy, 8, l); cy += 3.5; }
+  if (ask.length) { cy += 1.6; for (const l of ask) { p.text(tx, cy, 8, l, { color: SOFT }); cy += 3.5; } p.text(tx, cy + 0.9, num.pt, num.text, { bold: true }); }
+  for (const [a, b, d, e] of [[x, y, x + iw, y], [x, y + h, x + iw, y + h], [x, y, x, y + h], [x + iw, y, x + iw, y + h]]) p.line(a, b, d, e, { w: 0.25 });
+  return y + h;
+}
+/** The first version of the box, for challans issued with it. */
 function payPanel(p: Pen, c: TemplateConfig, pay: PaymentBlock, x: number, y: number, iw: number, k: number): number {
   const top = y, r = x + iw, q = Math.max(18, (c.pay?.qrMm ?? 26) * Math.max(k, 0.8)) / k, qrs = pay.methods.filter((m) => m.qrKey).slice(0, 3), rest = pay.methods.filter((m) => !qrs.includes(m));
-  if (pay.methods.length) { p.text(x + 3, y + 5, 8, sec(c, "pay"), { bold: true, color: p.accent }); y += 7.5; }
+  if (pay.methods.length) { p.text(x + 3, y + 5, 8, c.sections.pay ?? "Pay from your phone", { bold: true, color: p.accent }); y += 7.5; }
   if (qrs.length === 1) {
     const m = qrs[0], tx = x + q + 6, tw = r - tx - 3, name = shrink(m.name, tw, 10, 7.5, true), num = shrink(m.number, tw, 10, 6.5, true); let cy = y + Math.max(4, q / 2 - 6);
     p.image(x + 3, y, q, q, m.qrKey!, "start");
@@ -165,7 +177,7 @@ function payPanel(p: Pen, c: TemplateConfig, pay: PaymentBlock, x: number, y: nu
     y += 5.6;
   }
   if (pay.whatsapp) {
-    p.rect(x, y, iw, 6.4); const n = shrink(pay.whatsapp, iw * 0.36, 8.5, 6.5, true), t = shrink(sec(c, "whatsapp"), iw - 9 - textWidth(n.text, n.pt, true), 7, 5.2);
+    p.rect(x, y, iw, 6.4); const n = shrink(pay.whatsapp, iw * 0.36, 8.5, 6.5, true), t = shrink(c.sections.whatsapp ?? "Paid online? Send a screenshot on WhatsApp", iw - 9 - textWidth(n.text, n.pt, true), 7, 5.2);
     p.text(x + 3, y + 4.1, t.pt, t.text, { color: SOFT }); p.text(r - 3, y + 4.2, n.pt, n.text, { bold: true, align: "end", color: p.accent }); y += 6.4;
   }
   for (const [a, b, d, e] of [[x, top, r, top], [x, y, r, y], [x, top, x, y], [r, top, r, y]]) p.line(a, b, d, e, { w: 0.25 });
@@ -204,7 +216,7 @@ function modernCopy(c: TemplateConfig, s: ChallanSnapshot, number: string, copy:
   block("", s.notes);
   for (const b of c.blocks ?? DEFAULT_CONFIGS.challan.blocks!) {
     if (!b.show) continue;
-    if (b.key === "pay") { if (s.payment && (s.payment.methods.length || s.payment.whatsapp) && !(c.pay?.firstCopyOnly && i)) y = payPanel(p, c, s.payment, x, y - 1, iw, k) + 4.6; }
+    if (b.key === "pay") { if (s.payment && (s.payment.methods.length || s.payment.whatsapp) && !(c.pay?.firstCopyOnly && i)) y = (s.payment.online ? onlinePanel : payPanel)(p, c, s.payment, x, y - 1, iw, k) + 4.6; }
     else if (b.key === "instructions") block(sec(c, "instructions"), c.instructions); else if (b.key === "bank") block(sec(c, "bank"), c.bankDetails); else if (b.key === "lateFee") block("", s.lateFeeText); else block("", c.note);
   }
   signature(p, c, s.school, r, h - m - 7);

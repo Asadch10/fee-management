@@ -1,27 +1,36 @@
 "use client";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { QrCode } from "lucide-react";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { toast } from "sonner";
-import { saveListItem } from "@/app/actions";
+import { saveWaysToPay } from "@/app/actions";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { FormDialog } from "./forms";
-import type { Option } from "./form";
-import { Move } from "./settings-forms";
-export type Method = { name: string; accountId: string; requiresReference: boolean; requiresProof: boolean; active: boolean; accountTitle: string; accountNumber: string; showOnChallan: boolean; qrKey: string | null; showQr: boolean };
-/** One payment method: what the office needs to record it, and what parents see on the challan. */
-export function MethodCard({ id, m, accounts, first, last }: { id: string; m: Method; accounts: Option[]; first: boolean; last: boolean }) {
-  const [busy, start] = useTransition(), router = useRouter(), set = (p: Partial<Method>) => start(async () => { const r = await saveListItem({ kind: "method", id, data: { ...m, ...p } } as never); if (r.ok) { toast("Saved"); router.refresh(); } else toast.error(Object.values(r.fields ?? {})[0] ?? r.error); });
-  const rules = [`Goes into ${accounts.find((a) => a.value === m.accountId)?.label ?? "an archived account"}`, m.requiresReference && "needs a reference", m.requiresProof && "needs proof"].filter(Boolean).join(", ");
-  // Cash needs neither, so it is not asked for them; Edit still offers both.
-  const hasNo = !!m.accountNumber || m.showOnChallan, hasQr = !!m.qrKey || m.showQr, online = m.requiresReference || m.requiresProof || hasNo || hasQr, missing = !online ? "" : !hasNo && !hasQr ? "Add QR code or number" : !hasQr ? "Add QR code" : !hasNo ? "Add account number" : "";
-  return <li className={`px-5 py-4 ${m.active ? "" : "text-ink-3"}`}><div className="flex items-start gap-4">
-    <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-paper">{m.qrKey ? <img src={`/api/files/${m.qrKey}`} alt={`QR code for ${m.name}`} className="size-full" /> : <QrCode aria-hidden className="size-6 text-rule-strong" strokeWidth={1.25} />}</div>
-    <div className="min-w-0 flex-1"><p className="font-medium">{m.name}{!m.active && <span className="ml-2 text-[13px] font-normal">Archived</span>}</p>{(m.accountNumber || m.accountTitle) && <p className="break-words text-sm text-ink-2">{[m.accountTitle, m.accountNumber].filter(Boolean).join(", ")}</p>}<p className="text-[13px] text-ink-3">{rules}</p></div>
-    <div className="flex items-center gap-1"><Move kind="method" id={id} first={first} last={last} /><FormDialog form="method" id={id} label="Edit" title={`Edit ${m.name}`} size="sm" variant="ghost" options={{ accounts }} defaults={m} /></div></div>
-    {m.active && (hasNo || hasQr || missing) && <div className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-2 pl-[72px] text-sm">
-      {hasNo && <label className="flex items-center gap-2.5"><Switch aria-label={`Account number of ${m.name} on challans`} checked={m.showOnChallan} disabled={busy} onCheckedChange={(v) => set({ showOnChallan: v })} />Number on challan</label>}
-      {hasQr && <label className="flex items-center gap-2.5"><Switch aria-label={`QR code of ${m.name} on challans`} checked={m.showQr} disabled={busy} onCheckedChange={(v) => set({ showQr: v })} />QR code on challan</label>}
-      {missing && <FormDialog form="method" id={id} label={missing} title={`Edit ${m.name}`} size="sm" options={{ accounts }} defaults={m} />}</div>}
-  </li>;
+import type { TemplateConfig } from "@/lib/docs/config";
+import { onlinePayment, type SchoolBlock } from "@/lib/docs/data";
+import { sampleChallan } from "@/lib/docs/sample";
+import { CopyPreview } from "./copy-preview";
+import { Section, Sheet } from "./page";
+import { QrUpload } from "./qr-upload";
+type Saved = { online: boolean; qrKey: string | null; show: boolean; whatsapp: string };
+/** Cash, or cash and one QR code. The challan beside it follows every change before it is saved. */
+export function WaysToPay({ saved, school, config, templateId }: { saved: Saved; school: SchoolBlock; config: TemplateConfig | null; templateId: string }) {
+  const [v, setV] = useState(saved), [errors, setErrors] = useState<Record<string, string>>({}), [busy, start] = useTransition(), router = useRouter();
+  const set = (p: Partial<Saved>) => { setV((x) => ({ ...x, ...p })); setErrors({}); }, dirty = JSON.stringify(v) !== JSON.stringify(saved);
+  const save = () => start(async () => { const r = await saveWaysToPay(v); if (r.ok) { toast("Saved"); router.refresh(); } else { setErrors(r.fields ?? {}); if (!r.fields || !Object.keys(r.fields).length) toast.error(r.error); } });
+  return <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 xl:grid-cols-[minmax(0,1fr)_300px]">
+    <Section title="How can parents pay?"><Sheet className="flex flex-col items-start gap-6 p-6">
+      <SegmentedControl label="How can parents pay?" value={v.online ? "online" : "cash"} onChange={(x) => set({ online: x === "online" })}><SegmentedControlItem value="cash" label="Cash only" /><SegmentedControlItem value="online" label="Cash and online" /></SegmentedControl>
+      {v.online && <>
+        <div><Label htmlFor="qr" className="mb-2">QR code from your banking app</Label><QrUpload id="qr" value={v.qrKey} onDone={(qrKey) => set({ qrKey, show: !!qrKey })} />{errors.qrKey && <p role="alert" className="mt-1 text-[13px] text-red">{errors.qrKey}</p>}</div>
+        <div className="w-full max-w-64"><Label htmlFor="wa" className="mb-2">WhatsApp number for receipts</Label><Input id="wa" type="tel" value={v.whatsapp} aria-invalid={!!errors.whatsapp} onChange={(e) => set({ whatsapp: e.target.value })} />{errors.whatsapp && <p role="alert" className="mt-1 text-[13px] text-red">{errors.whatsapp}</p>}</div>
+        <div><label className="flex w-fit items-center gap-3 text-sm"><Switch checked={v.show} disabled={!v.qrKey} onCheckedChange={(show) => set({ show })} />Show on challan</label>{!v.qrKey && <p className="mt-1.5 text-[13px] text-ink-3">Upload the QR code first</p>}</div>
+      </>}
+      <Button disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : "Save"}</Button>
+    </Sheet></Section>
+    <Section title="On the challan" hint={config ? "Challans you issue after saving print like this" : "Pre-printed forms do not print the QR code"}>{config && <CopyPreview config={config} snapshot={{ ...sampleChallan(school), payment: v.online && v.show && v.qrKey ? onlinePayment(v.qrKey, v.whatsapp.trim()) : undefined }} className="shadow-lift" />}<Link className="link mt-3 inline-block text-sm" href={`/templates/${templateId}`}>Change the design</Link></Section>
+  </div>;
 }

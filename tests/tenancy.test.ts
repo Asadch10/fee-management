@@ -55,7 +55,7 @@ describe("tenant isolation", () => {
   });
   it("isolates uploads", async () => {
     const f = await proof(b.owner); expect(await a.owner.db.find(s.files, eq(s.files.id, f))).toBeNull();
-    const sx = await admit(a, { name: "Upload" }), c = await issued(a, sx); await expect(pay(a, a.owner, { studentId: sx, challanId: c.id, amountPaisa: 100, methodId: a.method("JazzCash"), reference: "R1", proofFileId: f })).rejects.toThrow(/not found/);
+    const sx = await admit(a, { name: "Upload" }), c = await issued(a, sx); await expect(pay(a, a.owner, { studentId: sx, challanId: c.id, amountPaisa: 100, methodId: a.method("Online"), reference: "R1", proofFileId: f })).rejects.toThrow(/not found/);
   });
   it("isolates exports and reports", async () => {
     await setOpening(b.owner, { accountId: (await b.owner.db.list(s.accounts))[0].id, amountPaisa: 777, date: "2026-12-01" });

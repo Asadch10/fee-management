@@ -18,7 +18,6 @@ const LISTS = {
   category: { table: s.expenseCategories, schema: v.nameSchema, label: "Expense category" },
   designation: { table: s.designations, schema: v.nameSchema, label: "Designation" },
   account: { table: s.accounts, schema: v.accountSchema, label: "Account" },
-  method: { table: s.paymentMethods, schema: v.methodSchema, label: "Payment method" },
   field: { table: s.customFields, schema: v.customFieldSchema, label: "Custom field" },
 } as const;
 export type ListKind = keyof typeof LISTS;
@@ -28,11 +27,6 @@ export async function saveListItem(ctx: Ctx, kind: ListKind, id: string | null, 
   need(ctx, "settings.manage");
   const L = LISTS[kind], table = L.table as unknown as typeof s.expenseCategories, data = L.schema.parse(input) as Record<string, unknown> & { name?: string; label?: string };
   const label = String(data.name ?? data.label);
-  if (kind === "method") {
-    await ctx.db.get(s.accounts, String(data.accountId), "Account");
-    if (data.qrKey && !(await ctx.db.find(s.files, and(eq(s.files.key, String(data.qrKey)), eq(s.files.kind, "qr"))!))) throw new AppError("Upload the QR code again");
-    if (data.showQr && data.active && (await ctx.db.list(s.paymentMethods, { where: and(eq(s.paymentMethods.showQr, true), eq(s.paymentMethods.active, true)) })).filter((m) => m.id !== id).length >= 3) throw new AppError("A challan has room for three QR codes. Turn one off first.");
-  }
   if (kind === "package") {
     const known = new Set((await ctx.db.list(s.feeComponents)).map((c) => c.id));
     if ((data.items as s.FeeItem[]).some((i) => !known.has(i.componentId))) throw new AppError("Unknown fee component");
@@ -68,6 +62,18 @@ export async function saveSettings(ctx: Ctx, orm: Orm, patch: Partial<Settings>,
   const next = { ...ctx.settings, ...patch };
   const old = Object.fromEntries(Object.keys(patch).map((k) => [k, ctx.settings[k as keyof Settings]]));
   await commit(ctx, [orm.update(s.tenants).set({ settings: next }).where(eq(s.tenants.id, ctx.db.tenantId)) as never, audit(ctx, { action, entity: "settings", entityId: ctx.db.tenantId, label: action.split(".")[1], old, new: patch })]);
+}
+/** Turns online payment on or off, and sets the one QR code and WhatsApp number that print on new challans. */
+export async function saveWaysToPay(ctx: Ctx, orm: Orm, i: Out<typeof v.waysToPaySchema>) {
+  need(ctx, "settings.manage");
+  const m = await ctx.db.find(s.paymentMethods, eq(s.paymentMethods.kind, "online")); if (!m) throw new AppError("Online payment is not set up for this school");
+  if (i.qrKey && !(await ctx.db.find(s.files, and(eq(s.files.key, i.qrKey), eq(s.files.kind, "qr"))!))) throw new AppError("Upload the QR code again");
+  const old = { online: m.active, qrKey: m.qrKey, show: m.showQr, whatsapp: ctx.settings.whatsapp.number };
+  await commit(ctx, [
+    ctx.db.update(s.paymentMethods, { active: i.online, qrKey: i.qrKey, showQr: i.show && !!i.qrKey }, eq(s.paymentMethods.id, m.id)),
+    orm.update(s.tenants).set({ settings: { ...ctx.settings, whatsapp: { number: i.whatsapp } } }).where(eq(s.tenants.id, ctx.db.tenantId)) as never,
+    audit(ctx, { action: "settings.payments", entity: "settings", entityId: m.id, label: "payments", old, new: i }),
+  ]);
 }
 export const resetSettings = (ctx: Ctx, orm: Orm, key: "numbering" | "billing" | "dashboard") =>
   saveSettings(ctx, orm, key === "billing" ? { approvalThresholdPaisa: DEFAULT_SETTINGS.approvalThresholdPaisa, dueDay: DEFAULT_SETTINGS.dueDay, lateFee: DEFAULT_SETTINGS.lateFee } : { [key]: DEFAULT_SETTINGS[key] }, `settings.${key}_reset`);
