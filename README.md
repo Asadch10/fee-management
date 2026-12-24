@@ -16,7 +16,7 @@ Live demo: https://maktab.maktabfees.workers.dev
 - **Templates.** Edit colours, wording, fields and copies with a live preview. Every save is a new version, and old documents reprint with the version they were issued with.
 - **Payments.** Part payments, several payments per challan, reference numbers and proof. Payments above the school's limit wait for a second person. Receipts are numbered. A mistake is reversed, never edited.
 - **Fee recovery.** Who owes, for which months and since when, with filters, Excel and a printable defaulter list.
-- **Staff and salaries.** Salary history, monthly records, advances and deductions, and payment.
+- **Staff and salaries.** A page for each person with photo, designation, allowances and deductions. From the 1st of a month, one button makes every salary slip. Adjust, pay and print them, one or many at a time.
 - **Expenses, cashbook and statement.** Categories, accounts, transfers and opening balances. The statement covers any period and exports to PDF and Excel.
 - **Dashboard and audit log.** Cards and charts the school chooses, and a permanent record of who changed what.
 
@@ -40,7 +40,7 @@ These are enforced on the server, and the most important are also enforced by th
 2. **Money is whole paisa.** There is no decimal arithmetic on amounts.
 3. **The ledger, cashbook and audit log only grow.** Triggers refuse any update or delete.
 4. **Paid is worked out, never set.** A challan becomes paid only because payments cover it.
-5. **An issued challan never changes.** It keeps a snapshot of the student, school, lines and template version.
+5. **The fees on an issued challan never change.** It keeps a snapshot of the student, school, lines and template version. Only the due date, the layout, the QR code and the WhatsApp number are always current.
 6. **Repeats are harmless.** Issuing, paying or generating twice posts once.
 7. **Dates use the school's time zone.** Timestamps are stored in UTC.
 
@@ -85,16 +85,18 @@ npm run dev
 
 Set `BETTER_AUTH_URL` in `.dev.vars` to the address you open, such as `http://localhost:3000`. The demo logins are written to `scripts/.out/logins.md`, which is not committed.
 
+To review changes with a real school's records, copy it from the live site with `npm run pull-school -- owner@example.com`, then sign in locally with the same email and password. It only reads from live. Changes made locally are never sent back. Add `--replace` to take a fresh copy. Do not run `reset:local` afterwards, because it clears the copy.
+
 ## Check it
 
 ```bash
 npm run typecheck
 npm test                          # rules, isolation and unit tests
-npm run cf:build && npx wrangler dev --port 3107
+npm run cf:build && npx wrangler dev --port 3107 --var BETTER_AUTH_URL:http://localhost:3107
 npm run e2e                       # in a second terminal: browser checks, needs Google Chrome
 ```
 
-The browser checks add records, so run them only against local demo data. For them, set `BETTER_AUTH_URL` to `http://localhost:3107`.
+The browser checks add records, so run them only against local demo data.
 
 ## Deploy
 

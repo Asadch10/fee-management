@@ -97,6 +97,8 @@ export const createJob = act(v.generateSchema, challans.createJob);
 export const stepJob = act(one, (c, i) => challans.stepJob(c, i.id));
 export const updateDraft = act(v.draftSchema, async (c, i) => fresh(await challans.updateDraft(c, i)));
 export const issueChallans = act(z.object({ ids: z.array(v.id).min(1).max(10) }), (c, i) => challans.issueChallans(c, i.ids));
+export const changeDueDate = act(v.dueDateSchema, async (c, i) => fresh(await challans.changeDueDate(c, i)));
+export const changeDueDates = act(v.dueDatesSchema, async (c, i) => fresh(await challans.changeDueDates(c, i)));
 export const voidChallan = act(v.voidSchema, async (c, i) => fresh(await challans.voidChallan(c, i)));
 export const recordPrint = act(z.object({ ids: z.array(v.id).max(60) }), async (c, i) => [...(await challans.recordPrint(c, i.ids))]);
 export const runLateFees = act(z.object({}), async (c) => fresh(await challans.runLateFees(c)));

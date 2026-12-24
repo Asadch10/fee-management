@@ -9,7 +9,8 @@ import { reversePayment } from "@/server/services/payments";
 import { latestVersion, saveTemplate } from "@/server/services/templates";
 import { platformSchools } from "@/server/services/schools";
 import { createUser, saveRole } from "@/server/services/config";
-import { recordExpense, recordTransfer, saveStaff, prepareSalaries, paySalary, setOpening, reverseSalary, reverseExpense } from "@/server/services/staff";
+import { slipPages } from "@/server/documents";
+import { recordExpense, recordTransfer, saveStaff, saveSalaryRecord, prepareSalaries, paySalary, setOpening, reverseSalary, reverseExpense } from "@/server/services/staff";
 import { cashbookEntries, dashboard, recovery, statement } from "@/server/services/reports";
 import { rollover } from "@/server/services/rollover";
 import { admitStudent, changeFees, guardiansOf, linkFamily, matchGuardians, searchStudents, setStudentStatus, studentFor } from "@/server/services/students";
@@ -71,7 +72,7 @@ describe("roles", () => {
     const t = (await a.owner.db.list(s.templates))[0]; await expect(saveTemplate(acc, t.id, (await latestVersion(a.owner, t.id)).config, "x")).rejects.toThrow(/role/);
   });
   it("shows a teacher only their own class, never financial data", async () => {
-    const staffId = await saveStaff(a.owner, null, { name: "Teacher", photoKey: null, phone: null, cnic: null, designationId: null, joiningDate: "2026-04-01", salaryPaisa: 100, methodId: null, status: "active", custom: {} }), t = await a.as("teacher", "t1", staffId);
+    const staffId = await saveStaff(a.owner, null, { name: "Teacher", photoKey: null, phone: null, cnic: null, designationId: null, joiningDate: "2026-04-01", salaryPaisa: 100, methodId: null, status: "active", payItems: [], newDesignation: null, custom: {} }), t = await a.as("teacher", "t1", staffId);
     expect((await searchStudents(t, {})).total).toBe(0); await expect(studentFor(t, sa)).rejects.toThrow(/not found/);
     await a.owner.db.batch([a.owner.db.update(s.classes, { teacherStaffId: staffId }, eq(s.classes.id, a.classId))]); expect((await searchStudents(t, {})).total).toBeGreaterThan(0);
     const d = await dashboard(t); expect(d.st).toBeNull(); expect(d.trend).toBeNull();
@@ -88,13 +89,27 @@ describe("cashbook, salaries and statement", () => {
     await setOpening(o, { accountId: cash.id, amountPaisa: 1_000_000, date: "2026-11-30" }); await expect(setOpening(o, { accountId: cash.id, amountPaisa: 1, date: "2026-11-30" })).rejects.toThrow(/already/);
     const c = await issued(h, st); await pay(h, o, { studentId: st, challanId: c.id, amountPaisa: 200000 });
     const e = await recordExpense(o, { title: "Bill", categoryId: cat.id, amountPaisa: 50000, date: "2026-12-10", methodId: h.method("Cash"), description: null, receiptFileId: null }), e2 = await recordExpense(o, { title: "Oops", categoryId: cat.id, amountPaisa: 9900, date: "2026-12-10", methodId: h.method("Cash"), description: null, receiptFileId: null }); await reverseExpense(o, e2, "Duplicate");
-    await saveStaff(o, null, { name: "Sana", photoKey: null, phone: null, cnic: null, designationId: null, joiningDate: "2026-04-01", salaryPaisa: 300000, methodId: null, status: "active", custom: {} }); await prepareSalaries(o, "2026-12"); await expect(prepareSalaries(o, "2026-12")).rejects.toThrow(/already/);
+    await saveStaff(o, null, { name: "Sana", photoKey: null, phone: null, cnic: null, designationId: null, joiningDate: "2026-04-01", salaryPaisa: 300000, methodId: null, status: "active", payItems: [], newDesignation: null, custom: {} }); await prepareSalaries(o, "2026-12"); await expect(prepareSalaries(o, "2026-12")).rejects.toThrow(/already/);
     const rec = (await o.db.list(s.salaryRecords))[0], pay1 = { recordId: rec.id, methodId: h.method("Cash"), date: "2026-12-12", reference: null }; await paySalary(o, { ...pay1, amountPaisa: 100000 }); await expect(paySalary(o, { ...pay1, amountPaisa: 200001 })).rejects.toThrow(/pending/); const v = await paySalary(o, { ...pay1, amountPaisa: 200000 }); await reverseSalary(o, v, "Wrong person");
     await recordTransfer(o, { fromAccountId: cash.id, toAccountId: bank.id, amountPaisa: 300000, date: "2026-12-14", note: "Deposit" });
     const r = await statement(o, "2026-12-01", "2026-12-31");
     expect(r).toMatchObject({ billedPaisa: 450000, receivedPaisa: 200000, outstandingPaisa: 250000, partialPaisa: 200000, partialCount: 1, salariesPaidPaisa: 100000, salariesPendingPaisa: 200000, expensesPaisa: 50000, netPaisa: 50000 });
     expect(r.accounts.map((x) => [x.openingPaisa, x.closingPaisa])).toEqual([[1_000_000, 750000], [0, 300000]]); expect(e).toBeTruthy();
   });
+});
+describe("salary slips", () => {
+  const person = { name: "Sana", photoKey: null, phone: null, cnic: null, designationId: null, joiningDate: "2026-04-01", salaryPaisa: 5_000_000, methodId: null, status: "active" as const, payItems: [{ label: "House rent", kind: "add" as const, amountPaisa: 500_000 }, { label: "Income tax", kind: "less" as const, amountPaisa: 100_000 }], newDesignation: null, custom: {} };
+  it("makes every missing slip with one command, from salary, allowances and deductions", async () => {
+    const h = await school(db.orm, "Slips"), o = h.owner, a = await saveStaff(o, null, { ...person, designationId: "other", newDesignation: "Librarian" }), b = await saveStaff(o, null, { ...person, name: "Bilal", designationId: "other", newDesignation: "librarian", payItems: [] });
+    expect((await o.db.list(s.designations)).filter((d) => /librarian/i.test(d.name))).toHaveLength(1); await expect(prepareSalaries(o, "2027-01")).rejects.toThrow(/from 1 Jan 2027/); await expect(prepareSalaries(await h.as("teacher", "t9", a), "2026-12")).rejects.toThrow();
+    expect(await prepareSalaries(o, "2026-12")).toBe(2); await saveStaff(o, null, { ...person, name: "Late", joiningDate: "2026-12-05" }); expect(await prepareSalaries(o, "2026-12")).toBe(1);
+    const rows = await o.db.list(s.salaryRecords), of = (id: string) => rows.find((r) => r.staffId === id)!; expect(rows).toHaveLength(3); expect(of(a)).toMatchObject({ allowancesPaisa: 500_000, deductionsPaisa: 100_000, netPaisa: 5_400_000, designation: "Librarian" }); expect(of(b).netPaisa).toBe(5_000_000);
+    const draw = async () => JSON.stringify((await slipPages(o, [of(a).id])).pages); expect(await draw()).toMatch(/Income tax/); expect(await draw()).toMatch(/Not paid yet/);
+    await saveSalaryRecord(o, { staffId: a, month: "2026-12", basicPaisa: 5_000_000, payItems: person.payItems, bonusPaisa: 200_000, advancesPaisa: 100_000, note: null }); await paySalary(o, { recordId: of(a).id, amountPaisa: 5_500_000, methodId: h.method("Cash"), date: "2026-12-12", reference: null });
+    expect(await draw()).toMatch(/Paid in full/); await expect(saveSalaryRecord(o, { staffId: a, month: "2026-12", basicPaisa: 1, payItems: [], bonusPaisa: 0, advancesPaisa: 0, note: null })).rejects.toThrow(/already paid/);
+    const other = await school(db.orm, "Not mine"); await expect(slipPages(other.owner, [of(a).id])).rejects.toThrow(/not found/);
+  });
+  it("refuses deductions larger than the salary", async () => { const h = await school(db.orm, "Minus"); await expect(saveStaff(h.owner, null, { ...person, salaryPaisa: 100, payItems: [{ label: "Tax", kind: "less", amountPaisa: 101 }] })).rejects.toThrow(/more than the salary/); });
 });
 describe("rollover", () => {
   it("promotes, carries balances and closes the session", async () => {

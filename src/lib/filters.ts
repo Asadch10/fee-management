@@ -10,3 +10,5 @@ export function range(q: Params, today: string) {
   const m = q.month && isMonth(q.month) ? q.month : monthOf(today);
   return q.from && q.to && isDate(q.from) && isDate(q.to) && q.from <= q.to ? { from: q.from, to: q.to, month: "" } : { from: monthStart(m), to: monthEnd(m), month: m };
 }
+/** True when any of the values contains what was typed. */
+export const matches = (q: string, ...v: (string | null | undefined)[]) => v.some((x) => x?.toLowerCase().includes(q.trim().toLowerCase()));

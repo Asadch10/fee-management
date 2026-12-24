@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { z } from "zod";
-import type { draftSchema, GenerateInput, voidSchema } from "@/schemas";
+import type { draftSchema, dueDateSchema, dueDatesSchema, GenerateInput, voidSchema } from "@/schemas";
 import { onlinePayment, type ChallanSnapshot, type PaymentBlock, type SchoolBlock } from "@/lib/docs/data";
 import { addDays, formatDate, monthOf } from "@/lib/dates";
 import { computeCharges, versionFor } from "@/lib/fees";
@@ -92,11 +92,17 @@ export async function updateDraft(ctx: Ctx, i: z.output<typeof draftSchema>) {
     audit(ctx, { action: "challan.edit", entity: "challan", entityId: c.id, label: `Draft for ${c.month}`, old: { dueDate: c.dueDate, lines: c.lines, discounts: c.discounts, netPaisa: c.netPaisa, notes: c.notes }, new: next }),
   ]);
 }
-/** The payment details a new challan is issued with. Copied into its snapshot, so later changes never reach it. */
+/** How parents can pay online right now. Challans print this live; the copy in a snapshot only records what it was at issue. */
 export async function paymentBlock(ctx: Ctx): Promise<PaymentBlock | undefined> {
   const m = await ctx.db.find(s.paymentMethods, and(eq(s.paymentMethods.kind, "online"), eq(s.paymentMethods.active, true))!);
   return m?.showQr && m.qrKey ? onlinePayment(m.qrKey, ctx.settings.whatsapp.number) : undefined;
 }
+function lateFeeText(ctx: Ctx, dueDate: string) {
+  const r = ctx.settings.lateFee;
+  return r.enabled ? `A late fee of ${r.type === "fixed" ? formatMoney(r.value) : `${r.value / 100}%`} is added if unpaid after ${formatDate(addDays(dueDate, r.graceDays))}.` : "";
+}
+/** What an issued challan says today: its snapshot, with the due date it has now. A new date also moves the late fee warning. */
+export const currentSnapshot = (ctx: Ctx, c: typeof s.challans.$inferSelect, snap: ChallanSnapshot): ChallanSnapshot => (c.dueDate === snap.dueDate ? snap : { ...snap, dueDate: c.dueDate, lateFeeText: lateFeeText(ctx, c.dueDate) });
 export async function buildSnapshots(ctx: Ctx, list: (typeof s.challans.$inferSelect)[]): Promise<Map<string, ChallanSnapshot>> {
   const ids = [...new Set(list.map((c) => c.studentId))];
   const [payment, people, bal, late] = await Promise.all([
@@ -106,13 +112,12 @@ export async function buildSnapshots(ctx: Ctx, list: (typeof s.challans.$inferSe
     ctx.db.select({ id: s.ledger.studentId, v: sql<number>`sum(${s.ledger.amountPaisa})` }, s.ledger, { where: and(inList(s.ledger.studentId, ids), eq(s.ledger.kind, "late_fee")), groupBy: [s.ledger.studentId] }),
   ]);
   const [classes, sections] = await Promise.all([ctx.db.list(s.classes, { where: inList(s.classes.id, [...new Set(list.map((c) => c.classId))]) }), ctx.db.list(s.sections, { where: inList(s.sections.id, [...new Set(list.flatMap((c) => (c.sectionId ? [c.sectionId] : [])))]) })]);
-  const r = ctx.settings.lateFee;
   return new Map(list.map((c) => {
     const p = people.find((x) => x.id === c.studentId)!, previous = c.includePrevious ? bal.get(c.studentId) ?? 0 : 0, lateSum = late.find((x) => x.id === c.studentId)?.v ?? 0;
     return [c.id, {
       school: schoolBlock(ctx), student: { name: p.name, code: p.code, admissionNo: p.admissionNo, fatherName: p.father ?? "", className: classes.find((x) => x.id === c.classId)?.name ?? "", section: sections.find((x) => x.id === c.sectionId)?.name ?? "" },
       month: c.month, issueDate: ctx.today, dueDate: c.dueDate, lines: c.lines, discounts: c.discounts, netPaisa: c.netPaisa, previousPaisa: previous, lateFeePaisa: Math.max(0, Math.min(previous, lateSum)), totalPaisa: Math.max(0, c.netPaisa + previous),
-      lateFeeText: r.enabled ? `A late fee of ${r.type === "fixed" ? formatMoney(r.value) : `${r.value / 100}%`} is added if unpaid after ${formatDate(addDays(c.dueDate, r.graceDays))}.` : "", notes: c.notes ?? "", ...(payment ? { payment } : {}),
+      lateFeeText: lateFeeText(ctx, c.dueDate), notes: c.notes ?? "", ...(payment ? { payment } : {}),
     }];
   }));
 }
@@ -132,6 +137,33 @@ export async function issueChallans(ctx: Ctx, ids: string[]) {
     ]);
   }
   return list.length;
+}
+/** Gives an unpaid challan another due date. Overdue status, recovery and late fees all read this date, so they follow it. */
+export async function changeDueDate(ctx: Ctx, i: z.output<typeof dueDateSchema>) {
+  need(ctx, "challans.manage");
+  const c = await ctx.db.get(s.challans, i.challanId, "Challan");
+  if (c.lifecycle !== "ISSUED") throw new AppError(c.lifecycle === "VOID" ? "This challan is void" : "Change the date in the draft itself");
+  if (i.dueDate < ctx.today) throw new AppError("Choose today or a later date");
+  if (i.dueDate === c.dueDate) throw new AppError("That is already the due date");
+  if (((await paidByChallan(ctx, [c.id])).get(c.id) ?? 0) >= c.netPaisa) throw new AppError("This challan is already paid");
+  await commit(ctx, [
+    ctx.db.update(s.challans, { dueDate: i.dueDate }, and(eq(s.challans.id, c.id), eq(s.challans.lifecycle, "ISSUED"))!),
+    audit(ctx, { action: "challan.due", entity: "challan", entityId: c.id, label: c.number!, old: { dueDate: c.dueDate }, new: { dueDate: i.dueDate } }),
+  ]);
+}
+/** The same change for many challans at once. Paid, draft and void ones are left alone. */
+export async function changeDueDates(ctx: Ctx, i: z.output<typeof dueDatesSchema>) {
+  need(ctx, "challans.manage");
+  if (i.dueDate < ctx.today) throw new AppError("Choose today or a later date");
+  const list = await ctx.db.list(s.challans, { where: and(eq(s.challans.lifecycle, "ISSUED"), i.ids.length ? inList(s.challans.id, i.ids) : and(eq(s.challans.month, i.month), i.classId ? eq(s.challans.classId, i.classId) : undefined)), limit: 3000 });
+  const paid = await paidByChallan(ctx, list.map((c) => c.id)), owed = list.filter((c) => (paid.get(c.id) ?? 0) < c.netPaisa), move = owed.filter((c) => c.dueDate !== i.dueDate);
+  if (!move.length) throw new AppError(owed.length ? "These challans already have that due date" : "There are no unpaid challans here");
+  const cls = !i.ids.length && i.classId ? (await ctx.db.get(s.classes, i.classId, "Class")).name : i.ids.length ? "chosen" : "all classes", old = Object.fromEntries(move.map((c) => [c.number!, c.dueDate]));
+  await commit(ctx, [
+    ctx.db.update(s.challans, { dueDate: i.dueDate }, and(inList(s.challans.id, move.map((c) => c.id)), eq(s.challans.lifecycle, "ISSUED"))!),
+    audit(ctx, { action: "challan.due", entity: "challan", entityId: i.month, label: `${move.length} ${move.length === 1 ? "challan" : "challans"}, ${cls}`, old, new: { dueDate: i.dueDate } }),
+  ]);
+  return move.length;
 }
 export async function voidChallan(ctx: Ctx, i: z.output<typeof voidSchema>) {
   need(ctx, "challans.manage");

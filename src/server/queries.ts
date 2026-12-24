@@ -6,8 +6,8 @@ import type { Params } from "@/lib/filters";
 import { can, need, type Ctx } from "./context";
 import * as s from "./db/schema";
 import { inList } from "./db/tenant-db";
-import { balances, buildSnapshots, chargesFor, lateFeeCandidates, paidByChallan } from "./services/challans";
-import { salaryPaid, staffCnic } from "./services/staff";
+import { balances, buildSnapshots, currentSnapshot, paymentBlock, chargesFor, lateFeeCandidates, paidByChallan } from "./services/challans";
+import { payTotals, salaryPaid, staffCnic, withoutSlip } from "./services/staff";
 import { studentFor } from "./services/students";
 
 /* Reads for the pages. Pages import from here and never see a table. Each one checks the role first. */
@@ -74,7 +74,8 @@ export async function challanDetail(c: Ctx, id: string) {
   const ch = await c.db.get(s.challans, id, "Challan"), draft = ch.lifecycle === "DRAFT";
   const [st, paid, parts, tpls, version, next] = await Promise.all([c.db.get(s.students, ch.studentId), paidByChallan(c, [id]), c.db.list(s.allocations, { where: eq(s.allocations.challanId, id) }), draft ? c.db.list(s.templates, { where: and(eq(s.templates.type, "challan"), eq(s.templates.archived, false)) }) : [], ch.templateVersionId ? c.db.get(s.templateVersions, ch.templateVersionId) : null, c.db.find(s.challans, eq(s.challans.replacesId, id))]);
   const pays = parts.length && can(c, "payments.view") ? await c.db.list(s.payments, { where: inList(s.payments.id, [...new Set(parts.map((p) => p.paymentId))]), orderBy: desc(s.payments.createdAt) }) : [], got = paid.get(id) ?? 0;
-  return { ch, st, got, next, version: version?.version ?? null, status: challanStatus(ch, got, c.today), templates: tpls.map((t) => ({ value: t.id, label: t.name })), payments: pays.map((p) => ({ id: p.id, date: p.date, receiptNo: p.receiptNo, state: p.state, amountPaisa: parts.filter((x) => x.paymentId === p.id && x.amountPaisa > 0).reduce((a, b) => a + b.amountPaisa, 0) })) };
+  const lateFee = ch.lifecycle === "ISSUED" && !!(await c.db.count(s.ledger, eq(s.ledger.onceKey, `late:${id}`)));
+  return { ch, st, got, next, lateFee, version: version?.version ?? null, status: challanStatus(ch, got, c.today), templates: tpls.map((t) => ({ value: t.id, label: t.name })), payments: pays.map((p) => ({ id: p.id, date: p.date, receiptNo: p.receiptNo, state: p.state, amountPaisa: parts.filter((x) => x.paymentId === p.id && x.amountPaisa > 0).reduce((a, b) => a + b.amountPaisa, 0) })) };
 }
 /* ---------- payments ---------- */
 export async function paymentList(c: Ctx, q: Params, from: string, to: string) {
@@ -92,7 +93,7 @@ export async function paymentDetail(c: Ctx, id: string) {
 /* ---------- staff ---------- */
 export async function staffList(c: Ctx) {
   need(c, "staff.view");
-  return (await c.db.select({ id: s.staff.id, name: s.staff.name, code: s.staff.code, photoKey: s.staff.photoKey, phone: s.staff.phone, designation: s.designations.name, salary: s.staff.salaryPaisa, status: s.staff.status, joined: s.staff.joiningDate }, s.staff, { join: [[s.designations, eq(s.designations.id, s.staff.designationId)]], orderBy: [asc(s.staff.name)] })).map((r) => ({ ...r, href: `/staff/${r.id}` }));
+  return (await c.db.select({ id: s.staff.id, name: s.staff.name, code: s.staff.code, photoKey: s.staff.photoKey, phone: s.staff.phone, designationId: s.staff.designationId, designation: s.designations.name, salaryPaisa: s.staff.salaryPaisa, payItems: s.staff.payItems, status: s.staff.status, joined: s.staff.joiningDate }, s.staff, { join: [[s.designations, eq(s.designations.id, s.staff.designationId)]], orderBy: [asc(s.staff.name)] })).map(({ payItems, salaryPaisa, ...r }) => { const t = payTotals(payItems); return { ...r, salary: salaryPaisa + t.allowancesPaisa - t.deductionsPaisa, href: `/staff/${r.id}` }; });
 }
 export async function staffOptions(c: Ctx) {
   need(c, "staff.view", "settings.manage", "roles.manage");
@@ -101,8 +102,8 @@ export async function staffOptions(c: Ctx) {
 }
 export async function salaryMonth(c: Ctx, month: string) {
   need(c, "staff.view");
-  const rows = await c.db.select({ id: s.salaryRecords.id, staffId: s.staff.id, name: s.staff.name, code: s.staff.code, methodId: s.staff.methodId, basicPaisa: s.salaryRecords.basicPaisa, allowancesPaisa: s.salaryRecords.allowancesPaisa, bonusPaisa: s.salaryRecords.bonusPaisa, deductionsPaisa: s.salaryRecords.deductionsPaisa, advancesPaisa: s.salaryRecords.advancesPaisa, note: s.salaryRecords.note, net: s.salaryRecords.netPaisa }, s.salaryRecords, { join: [[s.staff, eq(s.staff.id, s.salaryRecords.staffId)]], where: eq(s.salaryRecords.month, month), orderBy: [asc(s.staff.name)] });
-  const paid = await salaryPaid(c, rows.map((r) => r.id)), missing = await c.db.count(s.staff, and(sql`${s.staff.status} <> 'left'`, sql`substr(${s.staff.joiningDate}, 1, 7) <= ${month}`, sql`not exists (select 1 from salary_records r where r.tenant_id = ${c.db.tenantId} and r.staff_id = staff.id and r.month = ${month})`));
+  const rows = await c.db.select({ id: s.salaryRecords.id, staffId: s.staff.id, name: s.staff.name, code: s.staff.code, photoKey: s.staff.photoKey, designation: s.salaryRecords.designation, methodId: s.staff.methodId, basicPaisa: s.salaryRecords.basicPaisa, allowancesPaisa: s.salaryRecords.allowancesPaisa, bonusPaisa: s.salaryRecords.bonusPaisa, deductionsPaisa: s.salaryRecords.deductionsPaisa, advancesPaisa: s.salaryRecords.advancesPaisa, note: s.salaryRecords.note, net: s.salaryRecords.netPaisa }, s.salaryRecords, { join: [[s.staff, eq(s.staff.id, s.salaryRecords.staffId)]], where: eq(s.salaryRecords.month, month), orderBy: [asc(s.staff.name)] });
+  const paid = await salaryPaid(c, rows.map((r) => r.id)), missing = month > monthOf(c.today) ? 0 : await c.db.count(s.staff, withoutSlip(c, month));
   return { missing, rows: rows.map((r) => ({ ...r, paid: paid.get(r.id) ?? 0, pending: r.net - (paid.get(r.id) ?? 0), status: (paid.get(r.id) ?? 0) >= r.net ? "PAID" : paid.get(r.id) ? "PARTIAL" : "UNPAID" })) };
 }
 export async function staffDetail(c: Ctx, id: string) {
@@ -111,10 +112,16 @@ export async function staffDetail(c: Ctx, id: string) {
   const paid = await salaryPaid(c, records.map((r) => r.id));
   return { m, history, payments, designation: des?.name ?? null, method: method?.name ?? null, classes: classes.map((x) => x.name), cnic, records: records.map((r) => ({ ...r, paid: paid.get(r.id) ?? 0, pending: r.netPaisa - (paid.get(r.id) ?? 0) })) };
 }
+export async function slipDetail(c: Ctx, id: string) {
+  need(c, "staff.view");
+  const r = await c.db.get(s.salaryRecords, id, "Salary slip"), [m, payments] = await Promise.all([c.db.get(s.staff, r.staffId, "Staff member"), c.db.list(s.salaryPayments, { where: eq(s.salaryPayments.recordId, id), orderBy: [desc(s.salaryPayments.date), desc(s.salaryPayments.createdAt)] })]);
+  const paid = payments.reduce((a, p) => a + (p.reversedAt ? 0 : p.amountPaisa), 0);
+  return { r, m, payments, paid, pending: r.netPaisa - paid, status: paid >= r.netPaisa ? "PAID" : paid ? "PARTIAL" : "UNPAID" };
+}
 /* ---------- expenses and accounts ---------- */
-export async function expenseList(c: Ctx, from: string, to: string, category?: string) {
+export async function expenseList(c: Ctx, from: string, to: string, category?: string, q?: string) {
   need(c, "expenses.manage", "reports.view");
-  return c.db.select({ id: s.expenses.id, date: s.expenses.date, title: s.expenses.title, category: s.expenseCategories.name, method: s.paymentMethods.name, by: s.expenses.recordedByName, amount: s.expenses.amountPaisa, description: s.expenses.description, reversedAt: s.expenses.reversedAt, why: s.expenses.reversalReason, receipt: s.files.key }, s.expenses, { join: [[s.expenseCategories, eq(s.expenseCategories.id, s.expenses.categoryId)], [s.paymentMethods, eq(s.paymentMethods.id, s.expenses.methodId)], [s.files, eq(s.files.id, s.expenses.receiptFileId)]], where: and(sql`${s.expenses.date} between ${from} and ${to}`, category ? eq(s.expenses.categoryId, category) : undefined), orderBy: [desc(s.expenses.date), desc(s.expenses.createdAt)], limit: 1000 });
+  return c.db.select({ id: s.expenses.id, date: s.expenses.date, title: s.expenses.title, category: s.expenseCategories.name, method: s.paymentMethods.name, by: s.expenses.recordedByName, amount: s.expenses.amountPaisa, description: s.expenses.description, reversedAt: s.expenses.reversedAt, why: s.expenses.reversalReason, receipt: s.files.key }, s.expenses, { join: [[s.expenseCategories, eq(s.expenseCategories.id, s.expenses.categoryId)], [s.paymentMethods, eq(s.paymentMethods.id, s.expenses.methodId)], [s.files, eq(s.files.id, s.expenses.receiptFileId)]], where: and(sql`${s.expenses.date} between ${from} and ${to}`, category ? eq(s.expenses.categoryId, category) : undefined, q ? sql`(${s.expenses.title} like ${like(q)} escape '\\' or ${s.expenses.description} like ${like(q)} escape '\\' or ${s.expenses.recordedByName} like ${like(q)} escape '\\')` : undefined), orderBy: [desc(s.expenses.date), desc(s.expenses.createdAt)], limit: 1000 });
 }
 /** Category by month for one calendar year, from the cashbook, so reversals count in the month they were made. */
 export async function expenseYear(c: Ctx, year: string) {
@@ -148,8 +155,8 @@ export async function templateDetail(c: Ctx, id: string) {
   need(c, "templates.edit");
   const t = await c.db.get(s.templates, id, "Template"), versions = await c.db.list(s.templateVersions, { where: eq(s.templateVersions.templateId, id), orderBy: desc(s.templateVersions.version), limit: 20 });
   const [ch] = t.type === "challan" && can(c, "fees.view") ? await c.db.list(s.challans, { where: ne(s.challans.lifecycle, "VOID"), orderBy: [asc(sql`case when lifecycle = 'DRAFT' then 0 else 1 end`), desc(s.challans.createdAt)], limit: 1 }) : [];
-  const snap = ch ? ch.snapshot ?? (await buildSnapshots(c, [ch])).get(ch.id)! : null;
-  return { t, versions: versions.map((v) => ({ version: v.version, at: v.createdAt, config: v.config })), real: snap ? { label: `${snap.student.name}${ch.number ? `, ${ch.number}` : ", draft"}`, number: ch.number ?? "Draft", snapshot: snap } : null };
+  const snap = ch ? (ch.snapshot && currentSnapshot(c, ch, ch.snapshot)) ?? (await buildSnapshots(c, [ch])).get(ch.id)! : null;
+  return { t, versions: versions.map((v) => ({ version: v.version, at: v.createdAt, config: v.config })), real: snap ? { label: `${snap.student.name}${ch.number ? `, ${ch.number}` : ", draft"}`, number: ch.number ?? "Draft", snapshot: { ...snap, payment: await paymentBlock(c) } } : null };
 }
 /* ---------- audit ---------- */
 export async function auditList(c: Ctx, q: Params, limit: number, offset: number) {

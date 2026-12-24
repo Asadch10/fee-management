@@ -58,3 +58,7 @@ export function challanStatus(c: { lifecycle: "DRAFT" | "ISSUED" | "VOID"; netPa
   if (today > c.dueDate) return "OVERDUE";
   return paidPaisa > 0 ? "PARTIAL" : "UNPAID";
 }
+/** EMP-0003 for December 2026 is slip EMP-0003-202612, so one person and one month always give the same number. */
+export const slipNumber = (staffCode: string, month: string) => `${staffCode}-${month.replace("-", "")}`;
+/** The named lines of a slip. Records made before lines had names show their totals as one line each. */
+export const slipItems = (r: { items: { label: string; kind: "add" | "less"; amountPaisa: number }[]; allowancesPaisa: number; deductionsPaisa: number }) => r.items.length ? r.items : [...(r.allowancesPaisa ? [{ label: "Allowances", kind: "add" as const, amountPaisa: r.allowancesPaisa }] : []), ...(r.deductionsPaisa ? [{ label: "Deductions", kind: "less" as const, amountPaisa: r.deductionsPaisa }] : [])];

@@ -78,13 +78,16 @@ export const paymentSchema = z.object({
 });
 export const adjustmentSchema = z.object({ studentId: id, direction: z.enum(["reduce", "increase"]), amountPaisa: positiveMoney, reason });
 
+const payItems = z.array(z.object({ label: text("a name", 40), kind: z.enum(["add", "less"]), amountPaisa: positiveMoney })).max(12, "Keep this to 12 lines").default([]);
+const payNet = (v: { payItems: { kind: string; amountPaisa: number }[] }) => v.payItems.reduce((a, x) => a + (x.kind === "add" ? x.amountPaisa : -x.amountPaisa), 0);
+export const OTHER = "other"; // chosen when the designation is not in the list yet
 export const staffSchema = z.object({
   name: text("a name"), photoKey: optional(200), phone: optionalPhone, cnic, designationId: optionalId, joiningDate: date, salaryPaisa: money,
-  methodId: optionalId, status: z.enum(["active", "on_leave", "left"]).default("active"), custom,
-});
+  methodId: optionalId, status: z.enum(["active", "on_leave", "left"]).default("active"), payItems, newDesignation: optional(60), custom,
+}).refine((v) => v.designationId !== OTHER || !!v.newDesignation, { path: ["newDesignation"], message: "Enter the designation" });
 export const salaryChangeSchema = z.object({ staffId: id, salaryPaisa: money, effectiveMonth: month, reason });
-export const salaryRecordSchema = z.object({ staffId: id, month, basicPaisa: money, allowancesPaisa: money, bonusPaisa: money, deductionsPaisa: money, advancesPaisa: money, note: optional(300) })
-  .refine((v) => v.basicPaisa + v.allowancesPaisa + v.bonusPaisa >= v.deductionsPaisa + v.advancesPaisa, { path: ["deductionsPaisa"], message: "Deductions are more than the salary" });
+export const salaryRecordSchema = z.object({ staffId: id, month, basicPaisa: money, payItems, bonusPaisa: money, advancesPaisa: money, note: optional(300) })
+  .refine((v) => v.basicPaisa + v.bonusPaisa + payNet(v) >= v.advancesPaisa, { path: ["advancesPaisa"], message: "Deductions are more than the salary" });
 export const salaryPaymentSchema = z.object({ recordId: id, amountPaisa: positiveMoney, methodId: id, date, reference: optional(80) });
 export const expenseSchema = z.object({ title: text("a title"), categoryId: id, amountPaisa: positiveMoney, date, methodId: id, description: optional(500), receiptFileId: optionalId });
 export const transferSchema = z.object({ fromAccountId: optionalId, toAccountId: optionalId, amountPaisa: positiveMoney, date, note: text("a note", 200) })

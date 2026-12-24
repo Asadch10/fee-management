@@ -21,7 +21,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
         { name: "Expenses", widths: [28, 18], header: ["Category", "Rs"], rows: d.expenses.map((e) => [e.name, p(e.amountPaisa)]), totals: ["Total", p(d.expensesPaisa)] },
         { name: "Accounts", widths: [24, 16, 16, 16, 16], header: ["Account", "Opening", "Money in", "Money out", "Closing"], rows: d.accounts.map((a) => [a.name, p(a.openingPaisa), p(a.inPaisa), p(a.outPaisa), p(a.closingPaisa)]) }];
     } else if (kind === "cashbook") {
-      const [rows, accounts] = await Promise.all([cashbookEntries(ctx, from, to, q.account || undefined), accountBalances(ctx, from, to)]); name = `cashbook-${from}-to-${to}`;
+      const [rows, accounts] = await Promise.all([cashbookEntries(ctx, from, to, q.account || undefined, q.q), accountBalances(ctx, from, to)]); name = `cashbook-${from}-to-${to}`;
       sheets = [{ name: "Cashbook", widths: [14, 18, 50, 16, 16], header: ["Date", "Account", "Description", "In (Rs)", "Out (Rs)"], rows: rows.map((r) => [r.date, r.account ?? "", r.description, r.amountPaisa > 0 ? p(r.amountPaisa) : null, r.amountPaisa < 0 ? p(-r.amountPaisa) : null]) },
         { name: "Balances", widths: [24, 18, 16, 16, 18], header: ["Account", "Opening balance", "Money in", "Money out", "Closing balance"], rows: accounts.filter((a) => !q.account || a.id === q.account).map((a) => [a.name, p(a.openingPaisa), p(a.inPaisa), p(a.outPaisa), p(a.closingPaisa)]) }];
     } else return new Response("Not found", { status: 404 });

@@ -36,8 +36,8 @@ What a student owes is the sum of `ledger_entries`. What an account holds is the
 
 ## What was tested
 
-- **Rules and isolation:** 55 automated tests on a real local D1 database. They cover separation between schools, roles, numbering when requests race, double submission, overpayment, approval, reversal, frozen challans and payment details, fee changes, sibling discounts, late fees, reports and rollover.
-- **Through the interface:** 28 browser checks against the built Worker. They cover registering a school, uploading a payment QR code and scanning it back from the printed challan, admission, generating and issuing, payment with proof, approval by a second person, receipts, reversal, void and reissue, template versions, expenses, salaries, downloads and what each role can reach.
+- **Rules and isolation:** 59 automated tests on a real local D1 database. They cover separation between schools, roles, numbering when requests race, double submission, overpayment, approval, reversal, frozen challans and payment details, fee changes, sibling discounts, late fees, reports and rollover.
+- **Through the interface:** 32 browser checks against the built Worker. They cover registering a school, uploading a payment QR code and scanning it back from the printed challan, admission, generating and issuing, payment with proof, approval by a second person, receipts, reversal, void and reissue, template versions, expenses, salaries, downloads and what each role can reach.
 - **By eye:** main pages at desktop width, and a selection at phone width.
 
 ## Not tested

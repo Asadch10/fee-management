@@ -7,6 +7,8 @@
 @import "@astryxdesign/core/astryx.css";
 @import "@astryxdesign/theme-neutral/theme.css";
 @import "tailwindcss/utilities.css" layer(utilities);
+/* The app has one light theme. Without this, a computer set to dark mode turns fields and buttons grey. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color-scheme: light;

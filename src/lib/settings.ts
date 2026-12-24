@@ -11,7 +11,7 @@ export type Settings = {
 export const DASHBOARD_CARDS: Record<string, string> = {
   collected: "Collected this month", billed: "Billed this month", outstanding: "Outstanding", partial: "Partial payments",
   students: "Active students", classes: "Classes", staff: "Staff", salariesPaid: "Salaries paid", salariesPending: "Salaries pending",
-  expenses: "Expenses", cash: "Cash balance", bank: "Bank balance", net: "Net cash movement",
+  expenses: "Expenses", cash: "Cash in hand", bank: "Bank balance", net: "Money in less money out",
 };
 export const DASHBOARD_ACTIONS: Record<string, { label: string; href: string; permission: string }> = {
   admit: { label: "Admit student", href: "/students/new", permission: "students.manage" },
@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   approvalThresholdPaisa: 50_000_00,
   dueDay: 10,
   lateFee: { enabled: false, type: "fixed", value: 500_00, graceDays: 5 },
-  dashboard: { cards: ["collected", "billed", "outstanding", "partial", "students", "classes", "staff", "salariesPaid", "salariesPending", "expenses", "cash", "bank", "net"], actions: ["payment", "generate", "admit", "expense"] },
+  dashboard: { cards: ["collected", "outstanding", "expenses", "net", "billed", "partial", "cash", "bank", "salariesPaid", "salariesPending", "students", "classes", "staff"], actions: ["payment", "generate", "admit", "expense"] },
   checklistDismissed: false,
   whatsapp: { number: "" },
 };

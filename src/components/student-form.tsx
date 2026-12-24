@@ -11,11 +11,10 @@ import { Button } from "@/components/ui/button";
 import type { ClassOption, FeeOptions } from "@/server/options";
 import { customDefs } from "./forms";
 import { FeeEditor, fromFeeState, toFeeState, type FeeState } from "./fee-editor";
-import { Fields, type FieldDef, type Option } from "./form";
+import { Block, Fields, type FieldDef, type Option } from "./form";
 
 type Match = { studentId: string; code: string; name: string; className: string; familyId: string | null; guardian: string; signal: "cnic" | "phone" | "name" };
 const SIGNAL = { cnic: "Same CNIC", phone: "Same contact number", name: "Same name only, a weak match" };
-const Block = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => <section className="grid gap-x-10 gap-y-4 border-t py-8 first:border-t-0 first:pt-0 lg:grid-cols-[220px_minmax(0,1fr)]"><div><h2 className="text-[17px]">{title}</h2>{hint && <p className="mt-1 text-sm text-ink-3">{hint}</p>}</div><div className="min-w-0">{children}</div></section>;
 export function StudentForm({ id, defaults, classes, fees, custom, canFamily }: { id?: string; defaults: FieldValues; classes: ClassOption[]; fees?: FeeOptions; custom: Option[]; canFamily: boolean }) {
   const form = useForm<FieldValues>({ resolver: zodResolver(studentSchema as never) as never, defaultValues: defaults }), idp = useId(), router = useRouter(), [busy, start] = useTransition(), [error, setError] = useState("");
   const pkg = (cid: string) => { const p = fees?.packages.find((x) => x.id === classes.find((c) => c.id === cid)?.packageId); return fees ? toFeeState(p?.items ?? [], [], fees) : { items: [], discounts: [] }; };

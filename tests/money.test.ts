@@ -5,11 +5,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import * as s from "@/server/db/schema";
 import type { Orm } from "@/server/db/tenant-db";
-import { balances, issueChallans, lateFeeCandidates, paidByChallan, paymentBlock, recordPrint, runLateFees, updateDraft, voidChallan } from "@/server/services/challans";
+import { balances, changeDueDate, changeDueDates, issueChallans, lateFeeCandidates, paidByChallan, recordPrint, runLateFees, updateDraft, voidChallan } from "@/server/services/challans";
 import { adjustLedger, decidePayment, reversePayment } from "@/server/services/payments";
 import { saveTemplate, latestVersion } from "@/server/services/templates";
 import { saveSettings, saveWaysToPay } from "@/server/services/config";
 import { changeFees, linkFamily, unlinkFamily } from "@/server/services/students";
+import { challanPages } from "@/server/documents";
 import { waysToPaySchema } from "@/schemas";
 import { layoutChallan } from "@/lib/docs/layout";
 import { renderPdf } from "@/lib/docs/pdf";
@@ -41,7 +42,7 @@ describe("challans", () => {
     await generate(h); const d = (await h.owner.db.list(s.challans))[0], edit = { challanId: d.id, dueDate: "2026-12-25", templateId: d.templateId, includePrevious: true, notes: null, lines: [{ componentId: null, label: "Tuition", glLabel: "T", amountPaisa: 500000 }], discounts: [] };
     await updateDraft(h.owner, edit); await issueChallans(h.owner, [d.id]); expect(await bal()).toBe(500000);
     await expect(updateDraft(h.owner, edit)).rejects.toThrow(/Void it/);
-    for (const q of ["net_paisa = 1", "snapshot = '{}'", "number = 'X'", "lines = '[]'", "due_date = '2030-01-01'", "lifecycle = 'DRAFT'"]) await expect(db.d1.prepare(`update challans set ${q} where id = ?`).bind(d.id).run()).rejects.toThrow(/never changes/);
+    for (const q of ["net_paisa = 1", "snapshot = '{}'", "number = 'X'", "lines = '[]'", "lifecycle = 'DRAFT'"]) await expect(db.d1.prepare(`update challans set ${q} where id = ?`).bind(d.id).run()).rejects.toThrow(/never changes/);
     await expect(db.d1.prepare("delete from challans where id = ?").bind(d.id).run()).rejects.toThrow(/never deleted/);
   });
   it("reprints match the original after the school, student and template all change", async () => {
@@ -58,19 +59,37 @@ describe("challans", () => {
     const { design: _d, blocks: _b, pay: _p, words: _w, ...old } = DEFAULT_CONFIGS.challan, snap = sampleChallan({ name: "Iqra Model School", address: "Street 7, Gulberg, Lahore", phone: "042 3571 0000", email: "", logoKey: "a/logo/b.png", signatureKey: null });
     expect(createHash("sha256").update(JSON.stringify(layoutChallan({ ...old, instructions: "Pay at the school office or by bank transfer before the due date. Bring this challan with you." }, snap, "CH-1"))).digest("hex")).toBe("c688f6edd07deb566b3a933efeb95f0e14e080a6e536013bd8cc263a789505d0");
   });
-  it("prints the online QR code, and an issued challan keeps the one it had", async () => {
-    const o = h.owner, key = `${h.tenantId}/qr/one.png`, again = async () => h.as("owner"), save = async (x: object) => saveWaysToPay(await again(), orm, waysToPaySchema.parse({ online: true, qrKey: null, show: false, whatsapp: "", ...x }));
-    expect(await paymentBlock(o)).toBeUndefined(); await expect(save({ show: true })).rejects.toThrow(/Upload the QR code first/);
-    await expect(save({ qrKey: "someone-else/qr/x.png", show: true })).rejects.toThrow(/Upload the QR code again/);
-    await o.db.batch([o.db.insert(s.files, { id: "qr-1", key, kind: "qr", name: "qr.png", mime: "image/png", size: 1, hash: "h", uploadedBy: "u" })]);
-    await save({ qrKey: key, show: true, whatsapp: "0300 1112223" });
-    const st2 = await admit(h, { name: "Pays Online" }); await generate(h); const d = (await o.db.list(s.challans, { where: eq(s.challans.studentId, st2) }))[0]; await issueChallans(await again(), [d.id]);
-    const c = await o.db.get(s.challans, d.id), v = (await o.db.get(s.templateVersions, c.templateVersionId!)).config, out = JSON.stringify(layoutChallan(v, c.snapshot!, c.number!));
-    expect(out).toContain("0300 1112223"); expect(out).toContain(key); expect(out).toContain("Pay online");
-    await save({ online: false, qrKey: key, show: true, whatsapp: "0300 9999999" }); expect(await paymentBlock(await again())).toBeUndefined();
-    await expect(pay(h, o, { studentId: st2, challanId: c.id, amountPaisa: 1000, methodId: h.method("Online"), reference: "X" })).rejects.toThrow(/archived/);
-    const after = await o.db.get(s.challans, c.id); expect(JSON.stringify(layoutChallan(v, after.snapshot!, after.number!))).toBe(out);
-    await save({});
+  it("prints the current QR code and WhatsApp number on challans already issued, and leaves the rest alone", async () => {
+    const o = h.owner, key = (n: string) => `${h.tenantId}/qr/${n}.png`, again = async () => h.as("owner"), save = async (x: object) => saveWaysToPay(await again(), orm, waysToPaySchema.parse({ online: true, qrKey: null, show: false, whatsapp: "", ...x }));
+    await expect(save({ show: true })).rejects.toThrow(/Upload the QR code first/); await expect(save({ qrKey: "someone-else/qr/x.png", show: true })).rejects.toThrow(/Upload the QR code again/);
+    await o.db.batch(["one", "two"].map((n) => o.db.insert(s.files, { id: `${h.tenantId}-${n}`, key: key(n), kind: "qr", name: "qr.png", mime: "image/png", size: 1, hash: n, uploadedBy: "u" })));
+    // Issued before there was a QR code, on the layout from before the redesign.
+    const t = (await o.db.list(s.templates, { where: eq(s.templates.type, "challan") }))[0], { design: _d, blocks: _b, pay: _p, words: _w, ...old } = DEFAULT_CONFIGS.challan; await saveTemplate(o, t.id, old, t.name);
+    const c = await issued(h, st), row = JSON.stringify(await o.db.get(s.challans, c.id)), shown = async () => JSON.stringify((await challanPages(await again(), [c.id])).pages), before = await shown(); expect(before).not.toContain("Scan the QR code"); expect(new Set((await challanPages(await again(), [c.id])).pages.flatMap((p) => p.items.flatMap((i) => (i.t === "text" ? [i.pt] : [])))).size).toBeLessThanOrEqual(3);
+    await save({ qrKey: key("one"), show: true, whatsapp: "0300 1112223" }); const a = await shown(); for (const x of ["Pay cash at the school accounts office", "Scan the QR code", "0300 1112223", key("one"), c.number!, "4,500"]) expect(a).toContain(x);
+    await save({ qrKey: key("two"), show: true, whatsapp: "0300 9999999" }); const b = await shown(); expect(b).toContain(key("two")); expect(b).toContain("0300 9999999"); expect(b).not.toContain(key("one")); expect(b).not.toContain("0300 1112223");
+    await save({ online: false, qrKey: key("two"), show: true, whatsapp: "0300 9999999" }); expect(await shown()).toBe(before);
+    expect(JSON.stringify(await o.db.get(s.challans, c.id))).toBe(row);
+    await expect(pay(h, o, { studentId: st, challanId: c.id, amountPaisa: 1000, methodId: h.method("Online"), reference: "X" })).rejects.toThrow(/archived/);
+    await save({ qrKey: key("two"), show: true }); await voidChallan(await again(), { challanId: c.id, reason: "Wrong fee", reissue: false }); expect(await shown()).not.toContain(key("two"));
+  });
+  it("moves the due dates of a whole class or the chosen challans, and leaves paid and draft ones alone", async () => {
+    const h = await school(db.orm, "Many dates"), o = h.owner, a = await admit(h), b = await admit(h), d = await admit(h), ca = await issued(h, a), cb = await issued(h, b); await pay(h, o, { studentId: b, challanId: cb.id, amountPaisa: 450000, methodId: h.method("Cash") });
+    const due = async (id: string) => (await o.db.get(s.challans, id)).dueDate, i = { ids: [] as string[], month: "2026-12", classId: h.classId, dueDate: "2027-01-05" }, was = await due(ca.id);
+    await expect(changeDueDates(await h.as("teacher"), i)).rejects.toThrow(); await expect(changeDueDates(o, { ...i, dueDate: "2026-01-01" })).rejects.toThrow(/today or a later/); await expect(changeDueDates(o, { ...i, classId: "nobody" })).rejects.toThrow();
+    expect(await changeDueDates(o, i)).toBe((await o.db.list(s.challans)).filter((c) => c.lifecycle === "ISSUED" && c.dueDate === "2027-01-05").length); expect(await due(ca.id)).toBe("2027-01-05"); expect(await due(cb.id)).toBe(was);
+    await expect(changeDueDates(o, i)).rejects.toThrow(/already have/); expect(await changeDueDates(o, { ...i, ids: [ca.id, cb.id], classId: null, dueDate: "2027-01-20" })).toBe(1); await expect(changeDueDates(o, { ...i, ids: [cb.id] })).rejects.toThrow(/no unpaid/);
+    const other = await school(db.orm, "Next door"); await expect(changeDueDates(other.owner, { ...i, ids: [ca.id] })).rejects.toThrow(/no unpaid/); expect(d).toBeTruthy();
+  });
+  it("moves the due date of an unpaid challan, on paper and in status and late fees, and nothing else", async () => {
+    await saveSettings(h.owner, orm, { lateFee: { enabled: true, type: "fixed", value: 20000, graceDays: 0 } }, "settings.billing"); const o = await h.as("owner"), c = await issued(h, st), later = await h.as("owner"); later.today = "2026-12-28";
+    expect(challanStatus(c, 0, later.today)).toBe("OVERDUE"); expect((await lateFeeCandidates(later)).length).toBe(1);
+    await expect(changeDueDate(later, { challanId: c.id, dueDate: "2026-12-27" })).rejects.toThrow(/today or a later/); await expect(changeDueDate(await h.as("teacher"), { challanId: c.id, dueDate: "2027-01-05" })).rejects.toThrow();
+    await changeDueDate(later, { challanId: c.id, dueDate: "2027-01-05" }); const n = await o.db.get(s.challans, c.id); expect(challanStatus(n, 0, later.today)).toBe("UNPAID"); expect(await lateFeeCandidates(later)).toEqual([]);
+    expect({ ...n, dueDate: c.dueDate }).toEqual(c); const text = JSON.stringify((await challanPages(later, [c.id])).pages); expect(text).toContain("5 Jan 2027"); expect(text).not.toContain("20 Dec 2026");
+    await pay(h, o, { studentId: st, challanId: c.id, amountPaisa: 450000, methodId: h.method("Cash") }); await expect(changeDueDate(later, { challanId: c.id, dueDate: "2027-02-01" })).rejects.toThrow(/already paid/);
+    const d = await admit(h, { name: "Void Me" }); await generate(h); const v = (await o.db.list(s.challans, { where: eq(s.challans.studentId, d) }))[0]; await issueChallans(o, [v.id]); await voidChallan(o, { challanId: v.id, reason: "Wrong", reissue: false });
+    await expect(changeDueDate(later, { challanId: v.id, dueDate: "2027-02-01" })).rejects.toThrow(/void/); await expect(db.d1.prepare("update challans set due_date = '2030-01-01' where id = ?").bind(v.id).run()).rejects.toThrow(/never changes/);
   });
   it("voids and reissues with a new number, leaving the original alone", async () => {
     const c = await issued(h, st), next = await voidChallan(h.owner, { challanId: c.id, reason: "Wrong fee", reissue: true });

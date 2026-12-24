@@ -5,7 +5,7 @@ import { useForm, type FieldValues, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
 import { toast } from "sonner";
-import { Paperclip } from "lucide-react";
+import { Paperclip, UserRound } from "lucide-react";
 import { Banner } from "@astryxdesign/core/Banner";
 import type { Result } from "@/server/action";
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,12 @@ export function Upload({ id, kind, onDone, value = "id", label = "Choose file", 
     <Button type="button" variant="outline" className="w-full justify-start font-normal" disabled={busy} onClick={() => ref.current?.click()}><Paperclip strokeWidth={1.5} /><span className="truncate">{busy ? "Uploading…" : name || label}</span></Button>
     {note && <p role="alert" className="mt-1 text-[13px] text-red">{note.text}</p>}</div>;
 }
+/** One titled part of a long form: what it is about on the left, its fields on the right. */
+export const Block = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => <section className="grid gap-x-10 gap-y-4 border-t py-8 first:border-t-0 first:pt-0 lg:grid-cols-[220px_minmax(0,1fr)]"><div><h2 className="text-[17px]">{title}</h2>{hint && <p className="mt-1 text-sm text-ink-3">{hint}</p>}</div><div className="min-w-0">{children}</div></section>;
+/** Shows the picture as soon as it is uploaded, so the wrong one is noticed before saving. */
+function Photo({ id, value, set }: { id: string; value: string | null; set: (v: string | null) => void }) {
+  return <div className="flex items-center gap-4"><span className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-well text-ink-3">{value ? <img src={`/api/files/${value}`} alt="The chosen photo" className="size-full object-cover" /> : <UserRound className="size-7" strokeWidth={1.25} />}</span><div className="w-56 max-w-full"><Upload id={id} kind="photo" value="key" label={value ? "Change photo" : "Choose photo"} onDone={(v) => v && set(v)} />{value ? <button type="button" className="mt-1.5 text-[13px] text-ink-3 underline-offset-3 hover:text-ink hover:underline" onClick={() => set(null)}>Remove photo</button> : <p className="mt-1.5 text-[13px] text-ink-3">PNG or JPG</p>}</div></div>;
+}
 function Secret(p: React.ComponentProps<typeof Input>) {
   const [show, setShow] = useState(false);
   return <div className="relative"><Input {...p} type={show ? "text" : "password"} className="pr-16" /><button type="button" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)} className="absolute inset-y-0 right-0 rounded-md px-4 text-sm text-ink-2 hover:text-ink">{show ? "Hide" : "Show"}</button></div>;
@@ -54,6 +60,7 @@ export function Fields({ form, fields, idp }: { form: UseFormReturn<FieldValues>
     return <div key={f.name} className={cn("min-w-0", !f.half && "sm:col-span-2")}><Label htmlFor={id} optional={f.optional}>{f.label}</Label>
       {f.type === "select" ? <Select {...reg} {...aria} options={f.options ?? []} empty={f.empty} />
         : f.type === "textarea" ? <Textarea rows={3} {...reg} {...aria} />
+          : f.upload === "photo" ? <Photo id={id} value={(at(v, f.name) as string) || null} set={(x) => form.setValue(f.name, x, { shouldDirty: true })} />
           : f.type === "file" ? <Upload id={id} kind={f.upload!} value={f.name.endsWith("Key") ? "key" : "id"} onDone={(x) => form.setValue(f.name, x, { shouldDirty: true, shouldValidate: !!err })} />
             : f.type === "money" ? <div className="relative"><span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-ink-3">Rs</span><Input inputMode="decimal" className="tabular pl-9" {...reg} {...aria} /></div>
               : f.type === "percent" ? <div className="relative"><Input inputMode="decimal" className="tabular pr-8" {...reg} {...aria} /><span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-ink-3">%</span></div>

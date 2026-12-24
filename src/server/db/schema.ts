@@ -467,6 +467,7 @@ export const cashbook = sqliteTable("cashbook_entries", {
 }, (t) => [uniqueIndex("cashbook_once").on(t.tenantId, t.onceKey), index("cashbook_date").on(t.tenantId, t.accountId, t.date)]);
 
 /* ---------- staff and expenses ---------- */
+export type PayItem = { label: string; kind: "add" | "less"; amountPaisa: number };
 export const staff = sqliteTable("staff", {
   id: id(), tenantId: tenant(),
   code: text("code").notNull(),
@@ -482,6 +483,7 @@ export const staff = sqliteTable("staff", {
   methodId: text("method_id"),
   status: text("status").$type<"active" | "on_leave" | "left">().notNull().default("active"),
   custom: json<Record<string, string>>("custom").notNull(),
+  payItems: json<PayItem[]>("pay_items").notNull().default([]), // allowances and deductions that repeat every month
   createdAt: created(),
 }, (t) => [uniqueIndex("staff_code").on(t.tenantId, t.code)]);
 export const salaryHistory = sqliteTable("salary_history", {
@@ -502,6 +504,8 @@ export const salaryRecords = sqliteTable("salary_records", {
   bonusPaisa: integer("bonus_paisa").notNull().default(0),
   deductionsPaisa: integer("deductions_paisa").notNull().default(0),
   advancesPaisa: integer("advances_paisa").notNull().default(0),
+  items: json<PayItem[]>("items").notNull().default([]), // the named lines behind allowances and deductions
+  designation: text("designation").notNull().default(""), // as it was when the slip was generated
   netPaisa: integer("net_paisa").notNull(),
   note: text("note"),
   createdBy: text("created_by").notNull(),

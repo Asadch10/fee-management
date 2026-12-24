@@ -19,6 +19,7 @@
     "seed:local": "wrangler d1 execute maktab --local --file scripts/.out/seed.sql -y && wrangler kv bulk put scripts/.out/kv.json --binding FILES_KV --local",
     "seed:remote": "wrangler d1 execute maktab --remote --file scripts/.out/seed.sql -y && wrangler kv bulk put scripts/.out/kv.json --binding FILES_KV --remote",
     "reset:local": "rm -rf .wrangler/state && CI=1 npm run db:migrate:local && npm run seed && npm run seed:local",
+    "pull-school": "node scripts/pull-school.mjs",
     "e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {

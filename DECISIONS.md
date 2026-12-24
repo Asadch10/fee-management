@@ -30,8 +30,11 @@ Choices the specification did not settle, and why. Change any of them by changin
 - **Two or three copies print side by side on landscape A4. One copy prints portrait.**
 - **The first print is unmarked. Later ones say "Duplicate".**
 - **PDFs use Helvetica.** Characters outside Latin-1 print as "?". Urdu needs an embedded font, which would also make the app larger.
-- **The new challan design is a new template version.** Challans issued before it reprint exactly as they were.
-- **Payment details are frozen when a challan is issued,** like the student and the fees. Changing a QR code or WhatsApp number affects challans issued after that. To update an issued one, void and reissue it.
+- **Every challan uses the current layout,** issued ones too, so a school never hands out two looks. Fees, names and dates stay frozen, and wording the school wrote is kept. Void challans and pre-printed forms keep the old layout.
+- **The due date of an unpaid challan can be moved** to today or later, by anyone who manages challans. The audit log keeps the old date. A late fee already charged stays, because it is a separate entry in the ledger. The same change can be made for a class, the whole month or the rows chosen in the list; paid challans and drafts are skipped.
+- **A salary slip is its salary record.** It can be adjusted until any of it is paid, and it lists the payments made against it. Its number is the staff ID and the month. It takes its logo, colour and labels from the salary voucher template. Slips for a future month are refused.
+- **A challan has three type sizes** (10, 7.5 and 6.5 pt), one row height and one box style. When there is a lot to print, everything shrinks together.
+- **Payment details on a challan are always current,** even on issued ones, because a parent must never pay to an old QR code. Fees, names and dates stay frozen. A void challan keeps what it had.
 - **An uploaded QR code is read before it is saved.** A picture without a readable code is refused, and a phone screenshot is cropped to the code. Maktab cannot tell whose account it belongs to, so scan it once.
 - **There are two ways to pay, cash and online,** and one QR code, because any banking app can scan it. Bank transfer, JazzCash, Easypaisa and Other are archived in schools that had them, so past payments still show how they were made.
 - **Pre-printed forms do not print payment details,** because their boxes are fixed.

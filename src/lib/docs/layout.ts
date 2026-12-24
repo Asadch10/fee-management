@@ -3,7 +3,7 @@
 import { formatAmount, formatMoney, rupeesInWords } from "../money";
 import { formatDate, formatMonth } from "../dates";
 import { DEFAULT_CONFIGS, type TemplateConfig } from "./config";
-import type { ChallanSnapshot, DefaultersData, PaymentBlock, ReceiptSnapshot, SchoolBlock, StatementData, VoucherSnapshot } from "./data";
+import type { ChallanSnapshot, DefaultersData, ReceiptSnapshot, SchoolBlock, SlipData, StatementData, VoucherSnapshot } from "./data";
 
 export type Item =
   | { t: "text"; x: number; y: number; pt: number; text: string; bold?: boolean; align?: "start" | "middle" | "end"; color: string }
@@ -134,94 +134,80 @@ function challanCopy(c: TemplateConfig, s: ChallanSnapshot, number: string, copy
   }
   return { items: p.items, bottom: y };
 }
-/* The current design. The one above still prints every challan issued with an older template version, and pre-printed forms. */
+/* The current design. The one above still prints pre-printed forms and void challans from before the redesign. */
 const sec = (c: TemplateConfig, k: string) => c.sections[k] ?? DEFAULT_CONFIGS.challan.sections[k] ?? "";
-function shrink(s: string, max: number, pt: number, min: number, bold = false) { let q = pt; while (q > min && textWidth(s, q, bold) > max) q -= 0.4; return { text: fit(s, max, q, bold), pt: q }; }
-/** One QR code, how to use it, and the WhatsApp number for the receipt. */
-function onlinePanel(p: Pen, c: TemplateConfig, pay: PaymentBlock, x: number, y: number, iw: number, k: number): number {
-  const q = Math.max(18, (c.pay?.qrMm ?? 26) * Math.max(k, 0.8)) / k, h = q + 5, tx = x + q + 6.5, tw = x + iw - tx - 3, scan = wrap(sec(c, "scan"), tw, 8).slice(0, 3), ask = pay.whatsapp ? wrap(sec(c, "receipt"), tw, 8).slice(0, 2) : [];
-  const num = shrink(pay.whatsapp, tw, 11, 7, true), tall = 4.6 + scan.length * 3.5 + (ask.length ? 1.6 + ask.length * 3.5 + 4 : 0); let cy = y + Math.max(2, (h - tall) / 2) + 3;
-  p.image(x + 2.5, y + 2.5, q, q, pay.methods[0].qrKey!, "start");
-  p.text(tx, cy, 10, fit(sec(c, "online"), tw, 10, true), { bold: true, color: p.accent }); cy += 4.6;
-  for (const l of scan) { p.text(tx, cy, 8, l); cy += 3.5; }
-  if (ask.length) { cy += 1.6; for (const l of ask) { p.text(tx, cy, 8, l, { color: SOFT }); cy += 3.5; } p.text(tx, cy + 0.9, num.pt, num.text, { bold: true }); }
-  for (const [a, b, d, e] of [[x, y, x + iw, y], [x, y + h, x + iw, y + h], [x, y, x, y + h], [x + iw, y, x + iw, y + h]]) p.line(a, b, d, e, { w: 0.25 });
-  return y + h;
+/** The only three type sizes on a challan: the school and the total, everything people read, and labels. */
+const BIG = 10, TEXT = 7.5, SMALL = 6.5;
+/** One row height, one inner margin and one gap between sections, in millimetres. */
+const ROW = 5.4, IN = 2.2, GAP = 3.4, LINE = 3.5;
+/** Baseline that centres one line of type in a row. */
+const mid = (y: number, h: number, pt: number) => y + h / 2 + pt * PT * 0.36;
+/** The logo with the school's name and address, centred on it. */
+function schoolHeader(p: Pen, c: TemplateConfig, s: SchoolBlock, x: number, y: number, w: number): number {
+  const logo = c.logo.show && !!s.logoKey, pos = c.logo.position, size = c.logo.sizeMm, centre = pos === "center", tw = logo && !centre ? w - size - 3 : w;
+  const names = wrap(c.schoolName || s.name, tw, BIG, true).slice(0, 2), rest = [...wrap(c.schoolAddress || s.address, tw, TEXT).slice(0, 2), ...(c.headerText ? wrap(c.headerText, tw, TEXT).slice(0, 2) : [])].filter(Boolean);
+  const tall = names.length * 4.4 + rest.length * LINE; let cy = y;
+  if (logo) p.image(centre ? x + (w - size) / 2 : pos === "right" ? x + w - size : x, y, size, size, s.logoKey!, centre ? "middle" : pos === "right" ? "end" : "start");
+  if (logo) cy = centre ? y + size + 1.2 : y + Math.max(0, (size - tall) / 2);
+  const tx = centre ? x + w / 2 : logo && pos === "left" ? x + size + 3 : x, align = centre ? "middle" as const : "start" as const;
+  for (const l of names) { p.text(tx, cy + 3.1, BIG, l, { bold: true, align, color: p.accent }); cy += 4.4; }
+  for (const l of rest) { p.text(tx, cy + 2.6, TEXT, l, { align, color: SOFT }); cy += LINE; }
+  return Math.max(cy, logo && !centre ? y + size : 0);
 }
-/** The first version of the box, for challans issued with it. */
-function payPanel(p: Pen, c: TemplateConfig, pay: PaymentBlock, x: number, y: number, iw: number, k: number): number {
-  const top = y, r = x + iw, q = Math.max(18, (c.pay?.qrMm ?? 26) * Math.max(k, 0.8)) / k, qrs = pay.methods.filter((m) => m.qrKey).slice(0, 3), rest = pay.methods.filter((m) => !qrs.includes(m));
-  if (pay.methods.length) { p.text(x + 3, y + 5, 8, c.sections.pay ?? "Pay from your phone", { bold: true, color: p.accent }); y += 7.5; }
-  if (qrs.length === 1) {
-    const m = qrs[0], tx = x + q + 6, tw = r - tx - 3, name = shrink(m.name, tw, 10, 7.5, true), num = shrink(m.number, tw, 10, 6.5, true); let cy = y + Math.max(4, q / 2 - 6);
-    p.image(x + 3, y, q, q, m.qrKey!, "start");
-    p.text(tx, cy, name.pt, name.text, { bold: true }); cy += 4.6;
-    if (m.title) for (const l of wrap(m.title, tw, 7.5).slice(0, 2)) { p.text(tx, cy, 7.5, l, { color: SOFT }); cy += 3.4; }
-    if (m.number) p.text(tx, cy + 1.4, num.pt, num.text, { bold: true });
-    y += q + 2.5;
-  } else if (qrs.length) {
-    const cw = (iw - 6) / qrs.length, size = Math.min(q, cw - 4);
-    let low = y;
-    qrs.forEach((m, i) => {
-      const cx = x + 3 + cw * i + cw / 2; let cy = y + size + 3.6;
-      p.image(cx - size / 2, y, size, size, m.qrKey!, "middle");
-      for (const [t, pt, b] of [[m.name, 8.5, true], [m.title, 7, false], [m.number, 8, true]] as const) if (t) { const f = shrink(t, cw - 2, pt, 6, b); p.text(cx, cy, f.pt, f.text, { align: "middle", bold: b, color: b ? INK : SOFT }); cy += 3.5; }
-      low = Math.max(low, cy);
-    });
-    y = low;
-  }
-  for (const [i, m] of rest.entries()) {
-    if (i || qrs.length) p.line(x + 3, y - 0.6, r - 3, y - 0.6);
-    const num = shrink(m.number, iw * 0.55, 8.5, 6.5, true); p.text(x + 3, y + 3.2, 8.5, fit(m.name, iw * 0.4, 8.5, true), { bold: true }); p.text(r - 3, y + 3.2, num.pt, num.text, { bold: true, align: "end" });
-    if (m.title) { p.text(x + 3, y + 6.5, 7, fit(m.title, iw - 6, 7), { color: SOFT }); y += 3.3; }
-    y += 5.6;
-  }
-  if (pay.whatsapp) {
-    p.rect(x, y, iw, 6.4); const n = shrink(pay.whatsapp, iw * 0.36, 8.5, 6.5, true), t = shrink(c.sections.whatsapp ?? "Paid online? Send a screenshot on WhatsApp", iw - 9 - textWidth(n.text, n.pt, true), 7, 5.2);
-    p.text(x + 3, y + 4.1, t.pt, t.text, { color: SOFT }); p.text(r - 3, y + 4.2, n.pt, n.text, { bold: true, align: "end", color: p.accent }); y += 6.4;
-  }
-  for (const [a, b, d, e] of [[x, top, r, top], [x, y, r, y], [x, top, x, y], [r, top, r, y]]) p.line(a, b, d, e, { w: 0.25 });
-  return y;
-}
-/** Drawn on a larger sheet and reduced by k when there is a lot to say, so type and spacing shrink together. QR codes keep their size. */
+/** Drawn on a larger sheet and reduced by k when there is a lot to say, so type and spacing shrink together. */
 function modernCopy(c: TemplateConfig, s: ChallanSnapshot, number: string, copy: string, i: number, x0: number, W: number, H: number, duplicate: boolean, k: number): { items: Item[]; bottom: number } {
   const p = new Pen(c.accent), w = W / k, h = H / k, m = 7 / k, x = m, r = w - m, iw = w - m * 2;
-  p.text(x, m + 2, 7.5, copy, { color: SOFT }); if (duplicate) p.text(r, m + 2, 7.5, "Duplicate", { bold: true, align: "end", color: "#8a2f2b" });
-  let y = letterhead(p, c, s.school, x, m + 5, iw) + 0.5;
-  const month = c.fields.find((f) => f.key === "month" && f.show);
-  p.rect(x, y, iw, 8.4); p.text(x + 3, y + 5.8, 11, fit(c.title, iw - (month ? 42 : 6), 11, true), { bold: true, color: c.accent }); if (month) p.text(r - 3, y + 5.7, 9, formatMonth(s.month), { bold: true, align: "end" });
-  y += 8.4 + 5.4;
-  const v: Record<string, string> = { number, studentName: s.student.name, fatherName: s.student.fatherName, admissionNo: s.student.admissionNo, studentCode: s.student.code, className: s.student.className, section: s.student.section, issueDate: formatDate(s.issueDate), dueDate: formatDate(s.dueDate) };
-  const due = c.fields.some((f) => f.key === "dueDate" && f.show), cells = c.fields.filter((f) => f.show && f.key !== "dueDate" && v[f.key]), cols = W > 150 ? 4 : 2, cw = (iw - 4 * (cols - 1)) / cols;
-  cells.forEach((f, n) => { const cx = x + (n % cols) * (cw + 4), cy = y + Math.floor(n / cols) * 8.6, val = shrink(v[f.key], cw, 9, 6.8, true); p.text(cx, cy, 6.8, fit(f.label, cw, 6.8), { color: SOFT }); p.text(cx, cy + 3.7, val.pt, val.text, { bold: true }); });
-  y += Math.ceil(cells.length / cols) * 8.6 + 1.6;
-  p.text(x, y, 7.2, sec(c, "charges"), { color: SOFT }); p.text(r, y, 7.2, sec(c, "amount"), { color: SOFT, align: "end" }); p.line(x, y + 1.7, r, y + 1.7, { w: 0.4, color: c.accent }); y += 6.4;
-  const row = (l: string, amt: string, o: { bold?: boolean; soft?: boolean } = {}) => { p.text(x, y, 8.8, fit(l, iw - 28, 8.8, o.bold), { bold: o.bold, color: o.soft ? SOFT : INK }); p.text(r, y, 8.8, amt, { bold: o.bold, align: "end", color: o.soft ? SOFT : INK }); y += 5; };
+  const box = (top: number, bottom: number) => { for (const [a, b, d, e] of [[x, top, r, top], [x, bottom, r, bottom], [x, top, x, bottom], [r, top, r, bottom]]) p.line(a, b, d, e); };
+  const head = (y: number, left: string, right = "") => { p.rect(x, y, iw, ROW); p.text(x + IN, mid(y, ROW, TEXT), TEXT, fit(left, iw - IN * 2 - textWidth(right, TEXT, true) - 2, TEXT, true), { bold: true, color: c.accent }); p.text(r - IN, mid(y, ROW, TEXT), TEXT, right, { bold: true, align: "end", color: c.accent }); return y + ROW; };
+
+  let y = schoolHeader(p, c, s.school, x, m, iw) + 2.6;
+
+  // Title and student details: names take a full row, the rest sit two to a row.
+  const v: Record<string, string> = { number, month: formatMonth(s.month), studentName: s.student.name, fatherName: s.student.fatherName, admissionNo: s.student.admissionNo, studentCode: s.student.code, className: s.student.className, section: s.student.section, issueDate: formatDate(s.issueDate), dueDate: formatDate(s.dueDate) };
+  let top = y; y = head(y, c.title, copy); if (duplicate) p.text(x + iw / 2, mid(top, ROW, TEXT), TEXT, "Duplicate", { bold: true, align: "middle", color: "#8a2f2b" });
+  const lab = 17.5, half = iw / 2; let left = true;
+  const cell = (cx: number, cw: number, l: string, t: string) => { p.text(cx + IN, mid(y, ROW, TEXT), SMALL, fit(l, lab - 1, SMALL), { color: SOFT }); p.text(cx + IN + lab, mid(y, ROW, TEXT), TEXT, fit(t, cw - lab - IN * 2 + 1, TEXT, true), { bold: true }); };
+  const shown = c.fields.filter((f) => f.show);
+  shown.forEach((f, n) => {
+    const wide = (key?: string) => key === "studentName" || key === "fatherName", full = wide(f.key) || (left && (n === shown.length - 1 || wide(shown[n + 1]?.key)));
+    if (left && y > top + ROW) p.line(x, y, r, y);
+    cell(left ? x : x + half, full ? iw : half, f.label, v[f.key] || "-");
+    if (!full && left) { p.line(x + half, y, x + half, y + ROW); left = false; } else { left = true; y += ROW; }
+  });
+  box(top, y); y += GAP;
+
+  // Charges and the total.
+  top = y; y = head(y, sec(c, "charges"), sec(c, "amount"));
+  const row = (l: string, amt: string, o: { bold?: boolean; soft?: boolean } = {}) => { const b = mid(y, ROW, TEXT), a = { bold: o.bold, color: o.soft ? SOFT : INK }; if (y > top + ROW) p.line(x, y, r, y); p.text(x + IN, b, TEXT, fit(l, iw - 28, TEXT, o.bold), a); p.text(r - IN, b, TEXT, amt, { ...a, align: "end" }); y += ROW; };
   for (const l of s.lines) row(l.label, formatAmount(l.amountPaisa));
   for (const d of s.discounts) row(d.label, "-" + formatAmount(d.amountPaisa), { soft: true });
-  if (s.previousPaisa) { p.line(x, y - 3.4, r, y - 3.4); y += 0.8; row(sec(c, "thisMonth"), formatAmount(s.netPaisa), { bold: true }); row(sec(c, "previous"), formatAmount(s.previousPaisa)); if (s.lateFeePaisa) row(sec(c, "lateFee"), formatAmount(s.lateFeePaisa), { soft: true }); }
-  y -= 2.4;
-  p.rect(x, y, iw, 9.6, c.accent); const total = formatMoney(s.totalPaisa);
-  p.text(x + 3, y + 6.2, 10, fit(sec(c, "total"), iw - 9 - textWidth(total, 13, true), 10, true), { bold: true, color: "#ffffff" }); p.text(r - 3, y + 6.5, 13, total, { bold: true, align: "end", color: "#ffffff" });
-  y += 9.6 + 4.2;
-  if (due) p.text(x, y, 8.5, `${sec(c, "payBy")} ${formatDate(s.dueDate)}`, { bold: true }); else y -= 3.4;
-  if (c.words !== false) for (const l of wrap(rupeesInWords(s.totalPaisa), iw, 7).slice(0, 2)) { y += 3.4; p.text(x, y, 7, l, { color: SOFT }); }
-  y += 4.6;
-  const block = (title: string, body: string) => {
-    if (!body) return;
-    y += 1.2; if (title) { p.text(x, y, 7.5, title, { bold: true }); y += 3.5; }
-    for (const l of wrap(body, iw, 7.5).slice(0, 6)) { p.text(x, y, 7.5, l, { color: SOFT }); y += 3.4; }
-    y += 1.4;
+  if (s.previousPaisa) { row(sec(c, "thisMonth"), formatAmount(s.netPaisa), { bold: true }); row(sec(c, "previous"), formatAmount(s.previousPaisa)); if (s.lateFeePaisa) row(sec(c, "lateFee"), formatAmount(s.lateFeePaisa), { soft: true }); }
+  const total = formatMoney(s.totalPaisa); p.rect(x, y, iw, 7.4, c.accent);
+  p.text(x + IN, mid(y, 7.4, TEXT), TEXT, fit(sec(c, "total"), iw - IN * 3 - textWidth(total, BIG, true), TEXT, true), { bold: true, color: "#ffffff" }); p.text(r - IN, mid(y, 7.4, BIG), BIG, total, { bold: true, align: "end", color: "#ffffff" }); y += 7.4;
+  if (c.words !== false) { const ls = wrap(rupeesInWords(s.totalPaisa), iw - IN * 2, SMALL).slice(0, 2), t = ROW + (ls.length - 1) * 3; ls.forEach((l, n) => p.text(x + IN, mid(y, ROW, SMALL) + n * 3, SMALL, l, { color: SOFT })); y += t; }
+  box(top, y); y += GAP;
+
+  // How to pay, bank details and notes share one kind of box, in the order the school chose.
+  const blocks = (c.blocks ?? DEFAULT_CONFIGS.challan.blocks!).filter((b) => b.show).map((b) => b.key), qr = blocks.includes("pay") && !(c.pay?.firstCopyOnly && i) ? s.payment?.methods.find((q) => q.qrKey)?.qrKey : undefined, done = new Set<string>();
+  const say = (body: string, x1: number, max: number, color = INK) => { for (const l of wrap(body, max, TEXT).slice(0, 6)) { p.text(x1, y + 2.6, TEXT, l, { color }); y += LINE; } };
+  const howToPay = () => {
+    const office = blocks.includes("instructions") ? c.instructions.split("\n").map((l) => l.trim()).filter(Boolean) : [], wa = qr ? s.payment!.whatsapp : "", online = qr ? [sec(c, "payOnline"), wa && sec(c, "sendReceipt")].filter(Boolean).join(". ") : "";
+    const points = [...office, ...(online ? [online] : [])]; if (!points.length) return;
+    const q = qr ? Math.max(20, (c.pay?.qrMm ?? 26) * Math.max(k, 0.8)) / k : 0, start = y, numbered = points.length > 1, tx = x + IN + (numbered ? 4 : 0), max = r - IN - tx - (q ? q + 3 : 0);
+    y = head(y, sec(c, "instructions")) + 2; const inner = y;
+    points.forEach((t, n) => { if (numbered) p.text(x + IN, y + 2.6, TEXT, `${n + 1}.`, { bold: true, color: c.accent }); say(t, tx, max); if (wa && n === points.length - 1) { p.text(tx, y + 2.6, TEXT, fit(wa, max, TEXT, true), { bold: true }); y += LINE; } y += 1.4; });
+    if (qr) { p.image(r - IN - q, inner, q, q, qr, "end"); y = Math.max(y, inner + q + 0.6); }
+    y += 0.6; box(start, y); y += GAP;
   };
-  block("", s.notes);
-  for (const b of c.blocks ?? DEFAULT_CONFIGS.challan.blocks!) {
-    if (!b.show) continue;
-    if (b.key === "pay") { if (s.payment && (s.payment.methods.length || s.payment.whatsapp) && !(c.pay?.firstCopyOnly && i)) y = (s.payment.online ? onlinePanel : payPanel)(p, c, s.payment, x, y - 1, iw, k) + 4.6; }
-    else if (b.key === "instructions") block(sec(c, "instructions"), c.instructions); else if (b.key === "bank") block(sec(c, "bank"), c.bankDetails); else if (b.key === "lateFee") block("", s.lateFeeText); else block("", c.note);
-  }
-  signature(p, c, s.school, r, h - m - 7);
-  if (c.footerText) p.text(x, h - m + 1, 7, fit(c.footerText, iw, 7), { color: SOFT });
-  return { bottom: y * k, items: p.items.map((t): Item => t.t === "line" ? { ...t, x1: t.x1 * k + x0, x2: t.x2 * k + x0, y1: t.y1 * k, y2: t.y2 * k, w: t.w * k } : t.t === "text" ? { ...t, x: t.x * k + x0, y: t.y * k, pt: t.pt * k } : { ...t, x: t.x * k + x0, y: t.y * k, w: t.w * k, h: t.h * k }) };
+  const panel = (title: string, body: string[]) => { if (!body.length) return; const start = y; y = head(y, title) + 1.6; for (const b of body) say(b, x + IN, iw - IN * 2, SOFT); y += 1.6; box(start, y); y += GAP; };
+  const notes = () => panel(sec(c, "notes"), [s.notes, blocks.includes("lateFee") ? s.lateFeeText : "", blocks.includes("note") ? c.note : ""].filter(Boolean));
+  for (const b of blocks) { const kind = b === "pay" || b === "instructions" ? "how" : b === "bank" ? "bank" : "notes"; if (done.has(kind)) continue; done.add(kind); if (kind === "how") howToPay(); else if (kind === "bank") panel(sec(c, "bank"), c.bankDetails ? [c.bankDetails] : []); else notes(); }
+  if (!done.has("notes")) notes();
+
+  const foot = h - m;
+  if (c.signature.show) { if (c.signature.image && s.school.signatureKey) p.image(r - 34, foot - 14, 34, 10, s.school.signatureKey, "end"); p.line(r - 34, foot - 3.4, r, foot - 3.4, { color: SOFT }); p.text(r, foot, SMALL, c.signature.text, { align: "end", color: SOFT }); }
+  if (c.footerText) p.text(x, foot, SMALL, fit(c.footerText, c.signature.show ? iw - 38 : iw, SMALL), { color: SOFT });
+  return { bottom: y * k, items: place(p.items, k, x0, 0) };
 }
 export function layoutChallan(c: TemplateConfig, s: ChallanSnapshot, number: string, o: { duplicate?: boolean; copy?: number } = {}): Page[] {
   const copies = o.copy !== undefined ? [c.copies[o.copy] ?? c.copies[0]] : c.copies;
@@ -285,6 +271,52 @@ export function layoutVoucher(c: TemplateConfig, s: VoucherSnapshot, number: str
       cy += 5.4;
     }
   });
+}
+
+
+/* ---------- salary slip: two halves of an A4 page, one for the staff member and one to sign and file ---------- */
+/** Moves and scales items drawn at the origin, so type and spacing shrink together. */
+const place = (items: Item[], k: number, x0: number, y0: number): Item[] => items.map((t): Item => t.t === "line" ? { ...t, x1: t.x1 * k + x0, x2: t.x2 * k + x0, y1: t.y1 * k + y0, y2: t.y2 * k + y0, w: t.w * k } : t.t === "text" ? { ...t, x: t.x * k + x0, y: t.y * k + y0, pt: t.pt * k } : { ...t, x: t.x * k + x0, y: t.y * k + y0, w: t.w * k, h: t.h * k });
+const slipLabel = (c: TemplateConfig, k: string) => c.sections[k] ?? DEFAULT_CONFIGS.voucher.sections[k];
+function slipCopy(c: TemplateConfig, d: SlipData, copy: string, k: number): { items: Item[]; bottom: number; room: number } {
+  const p = new Pen(c.accent), w = 210 / k, h = 148.5 / k, m = 10 / k, x = m, r = w - m, iw = r - x, half = iw / 2, cx = x + half;
+  const box = (top: number, bottom: number) => { for (const [a, b, e, f] of [[x, top, r, top], [x, bottom, r, bottom], [x, top, x, bottom], [r, top, r, bottom]]) p.line(a, b, e, f); };
+  const head = (y: number, left: string, right = "") => { p.rect(x, y, iw, ROW); p.text(x + IN, mid(y, ROW, TEXT), TEXT, left, { bold: true, color: c.accent }); p.text(r - IN, mid(y, ROW, TEXT), TEXT, right, { bold: true, align: "end", color: c.accent }); return y + ROW; };
+  let y = schoolHeader(p, c, d.school, x, m, iw) + 2.6, top = y;
+  const paid = d.payments.reduce((a, q) => a + q.amountPaisa, 0), pending = d.netPaisa - paid;
+
+  y = head(y, `Salary slip, ${formatMonth(d.month)}`, copy);
+  const facts: [string, string][] = [["Name", d.staffName], ["Slip number", d.number], ["Staff ID", d.staffCode], ["Designation", d.designation], ["Joined", formatDate(d.joiningDate)], ["Status", !d.netPaisa || pending <= 0 ? "Paid" : paid ? "Part paid" : "Not paid yet"]];
+  facts.forEach(([l, v], n) => { const at = n % 2 ? cx : x; if (!(n % 2) && n) p.line(x, y, r, y); p.text(at + IN, mid(y, ROW, TEXT), SMALL, l, { color: SOFT }); p.text(at + IN + 20, mid(y, ROW, TEXT), TEXT, fit(v || "-", half - 20 - IN * 2, TEXT, true), { bold: true }); if (n % 2) y += ROW; });
+  p.line(cx, top + ROW, cx, y); box(top, y); y += GAP;
+
+  // Earnings and deductions side by side, padded to the same number of rows.
+  top = y; p.rect(x, y, iw, ROW);
+  const cell = (at: number, l: string, v: string, o: { bold?: boolean; color?: string } = {}) => { p.text(at + IN, mid(y, ROW, TEXT), TEXT, fit(l, half - 28, TEXT, o.bold), o); p.text(at + half - IN, mid(y, ROW, TEXT), TEXT, v, { ...o, align: "end" }); };
+  const strong = { bold: true, color: c.accent }; cell(x, "Earnings", "Rs", strong); cell(cx, "Deductions", "Rs", strong); y += ROW;
+  for (let n = 0; n < Math.max(d.earnings.length, d.deductions.length, 1); n++) { const a = d.earnings[n], b = d.deductions[n]; if (n) p.line(x, y, r, y); if (a) cell(x, a.label, formatAmount(a.amountPaisa)); if (b) cell(cx, b.label, formatAmount(b.amountPaisa)); else if (!n) cell(cx, "None", "0", { color: SOFT }); y += ROW; }
+  const sum = (l: { amountPaisa: number }[]) => formatAmount(l.reduce((a, q) => a + q.amountPaisa, 0));
+  p.line(x, y, r, y); cell(x, "Total earnings", sum(d.earnings), { bold: true }); cell(cx, "Total deductions", sum(d.deductions), { bold: true }); y += ROW; p.line(cx, top, cx, y);
+  p.rect(x, y, iw, 7.4, c.accent); p.text(x + IN, mid(y, 7.4, TEXT), TEXT, slipLabel(c, "net"), { bold: true, color: "#ffffff" }); p.text(r - IN, mid(y, 7.4, BIG), BIG, formatMoney(d.netPaisa), { bold: true, align: "end", color: "#ffffff" }); y += 7.4;
+  p.text(x + IN, mid(y, ROW, SMALL), SMALL, fit(rupeesInWords(d.netPaisa), iw - IN * 2, SMALL), { color: SOFT }); y += ROW; box(top, y); y += GAP;
+
+  if (d.payments.length) {
+    top = y; y = head(y, "Payment", pending > 0 ? `Still to pay ${formatMoney(pending)}` : "Paid in full");
+    d.payments.slice(0, 4).forEach((q, n) => { if (n) p.line(x, y, r, y); p.text(x + IN, mid(y, ROW, TEXT), TEXT, fit([formatDate(q.date), q.method, q.reference, `Voucher ${q.voucherNo}`].filter(Boolean).join(", "), iw - 34, TEXT)); p.text(r - IN, mid(y, ROW, TEXT), TEXT, formatAmount(q.amountPaisa), { align: "end" }); y += ROW; });
+    box(top, y); y += GAP;
+  }
+  if (d.note) for (const l of wrap(`Note: ${d.note}`, iw, TEXT).slice(0, 2)) { p.text(x, y + 1.6, TEXT, l, { color: SOFT }); y += LINE; }
+
+  const foot = h - m, sign = (a: number, l: string) => { p.line(a, foot - 3.4, a + 40, foot - 3.4, { color: SOFT }); p.text(a, foot, SMALL, l, { color: SOFT }); };
+  if (c.signature.show) { sign(x, "Accounts office"); sign(r - 40, c.signature.text); }
+  if (c.footerText) p.text(x + iw / 2, foot, SMALL, fit(c.footerText, iw - 90, SMALL), { align: "middle", color: SOFT });
+  return { items: p.items, bottom: y * k, room: 148.5 - 10 - 13 * k };
+}
+export function layoutSlip(c: TemplateConfig, d: SlipData): Page[] {
+  const W = 210, H = 297, items: Item[] = [];
+  ["Staff copy", "School copy"].forEach((copy, i) => { let k = 1.15, s = slipCopy(c, d, copy, k); while (s.bottom > s.room && k > 0.6) s = slipCopy(c, d, copy, (k -= 0.05)); items.push(...place(s.items, k, 0, i * (H / 2))); });
+  items.push({ t: "line", x1: 0, y1: H / 2, x2: W, y2: H / 2, w: 0.25, color: SOFT, dash: true });
+  return [{ w: W, h: H, items }];
 }
 
 /* ---------- lists ---------- */

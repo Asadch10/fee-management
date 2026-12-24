@@ -31,6 +31,6 @@ export function WaysToPay({ saved, school, config, templateId }: { saved: Saved;
       </>}
       <Button disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : "Save"}</Button>
     </Sheet></Section>
-    <Section title="On the challan" hint={config ? "Challans you issue after saving print like this" : "Pre-printed forms do not print the QR code"}>{config && <CopyPreview config={config} snapshot={{ ...sampleChallan(school), payment: v.online && v.show && v.qrKey ? onlinePayment(v.qrKey, v.whatsapp.trim()) : undefined }} className="shadow-lift" />}<Link className="link mt-3 inline-block text-sm" href={`/templates/${templateId}`}>Change the design</Link></Section>
+    <Section title="On the challan" hint={config ? "After you save, every challan prints like this, issued ones too" : "Pre-printed forms do not print the QR code"}>{config && <CopyPreview config={config} snapshot={{ ...sampleChallan(school), payment: v.online && v.show && v.qrKey ? onlinePayment(v.qrKey, v.whatsapp.trim()) : undefined }} className="shadow-lift" />}<Link className="link mt-3 inline-block text-sm" href={`/templates/${templateId}`}>Change the design</Link></Section>
   </div>;
 }

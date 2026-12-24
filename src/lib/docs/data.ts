@@ -1,8 +1,8 @@
 import type { ChallanDiscount, ChallanLine } from "@/server/db/schema";
 export type SchoolBlock = { name: string; address: string; phone: string; email: string; logoKey: string | null; signatureKey: string | null };
-/** How parents can pay online: one QR code, and where to send the receipt. Without `online` it is the first version, a list of methods, which challans issued then still print. */
-export type PaymentBlock = { online?: true; methods: { name: string; title: string; number: string; qrKey: string | null }[]; whatsapp: string };
-export const onlinePayment = (qrKey: string, whatsapp: string): PaymentBlock => ({ online: true, methods: [{ name: "Online", title: "", number: "", qrKey }], whatsapp });
+/** How parents can pay online: one QR code, and where to send the receipt. */
+export type PaymentBlock = { methods: { name: string; title: string; number: string; qrKey: string | null }[]; whatsapp: string };
+export const onlinePayment = (qrKey: string, whatsapp: string): PaymentBlock => ({ methods: [{ name: "Online", title: "", number: "", qrKey }], whatsapp });
 /** Everything a challan prints. Written once when it is issued and never read back from live tables. */
 export type ChallanSnapshot = {
   school: SchoolBlock;
@@ -33,4 +33,10 @@ export type StatementData = {
   expenses: { name: string; amountPaisa: number }[]; expensesPaisa: number;
   accounts: { name: string; openingPaisa: number; inPaisa: number; outPaisa: number; closingPaisa: number }[];
   netPaisa: number;
+};
+/** A month's salary for one person, drawn from its record and the payments made against it. */
+export type SlipData = {
+  school: SchoolBlock; number: string; month: string; staffName: string; staffCode: string; designation: string; joiningDate: string;
+  earnings: { label: string; amountPaisa: number }[]; deductions: { label: string; amountPaisa: number }[]; netPaisa: number;
+  payments: { date: string; method: string; reference: string; voucherNo: string; amountPaisa: number }[]; note: string;
 };

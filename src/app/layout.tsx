@@ -6,5 +6,5 @@ const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], 
 export const metadata: Metadata = { title: { default: "Maktab, school fees and accounts", template: "%s | Maktab" }, description: "Fee challans, payments, salaries and monthly accounts for schools in Pakistan." };
 export const viewport: Viewport = { themeColor: "#1f5a45" };
 export default function Root({ children }: { children: React.ReactNode }) {
-  return <html lang="en" className={plex.variable}><body><Providers>{children}</Providers></body></html>;
+  return <html lang="en" className={plex.variable}><body suppressHydrationWarning><Providers>{children}</Providers></body></html>;
 }

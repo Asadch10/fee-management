@@ -23,6 +23,7 @@ export function DataTable({ cols, rows, pageSize = 50, bulk, footer }: { cols: C
     const v = r[c.key];
     if (c.type === "node") return v as React.ReactNode;
     if (v === null || v === undefined || v === "") return <span className="text-ink-3">—</span>;
+    if (c.type === "month" && r.href && c === cols[0]) return <Link href={r.href} className="hover:text-green hover:underline underline-offset-3">{formatMonth(v as string)}</Link>;
     if (c.type === "money") return <Money paisa={v as number} />; if (c.type === "date") return formatDate(v as string); if (c.type === "month") return formatMonth(v as string); if (c.type === "status") return <Status value={v as string} />;
     const main = r.href && c === cols.find((x) => x.type !== "node") ? <Link href={r.href} className="hover:text-green hover:underline underline-offset-3">{String(v)}</Link> : String(v);
     if (c.type === "person") return <span className="flex items-center gap-3"><Avatar name={String(v)} photoKey={c.photo ? (r[c.photo] as string) : null} size={32} /><span className="leading-tight">{main}{c.sub && r[c.sub] ? <span className="block text-[13px] text-ink-3">{String(r[c.sub])}</span> : null}</span></span>;
@@ -31,7 +32,6 @@ export function DataTable({ cols, rows, pageSize = 50, bulk, footer }: { cols: C
   const pages = t.getPageCount(), pi = t.getState().pagination.pageIndex;
   return (
     <div>
-      {bulk && <div className={cn("sticky top-14 z-10 mb-2 flex min-h-11 flex-wrap items-center gap-2 rounded-md px-3 py-1.5 text-sm lg:top-2", picked.length ? "bg-ink text-paper shadow-float" : "text-ink-3")}>{picked.length ? <><span className="mr-2">{picked.length} selected</span>{bulk(picked, () => setSel({}))}<button className="ml-auto text-sm underline underline-offset-3" onClick={() => setSel({})}>Clear</button></> : "Select rows to act on several at once"}</div>}
       <div className="overflow-hidden rounded-lg border bg-sheet">
         <Table>
           <TableHeader><TableRow className="hover:bg-transparent">
@@ -39,13 +39,14 @@ export function DataTable({ cols, rows, pageSize = 50, bulk, footer }: { cols: C
             {t.getHeaderGroups()[0].headers.map((h, i) => { const c = cols[i], s = h.column.getIsSorted(); return <TableHead key={h.id} aria-sort={s ? (s === "asc" ? "ascending" : "descending") : undefined} className={cn(end(c) && "text-right", c.hideOnPhone && "hidden md:table-cell")}>{h.column.getCanSort() ? <button onClick={h.column.getToggleSortingHandler()} className={cn("inline-flex items-center gap-1 hover:text-ink", end(c) && "flex-row-reverse", s && "text-ink")}>{flexRender(h.column.columnDef.header, h.getContext())}{s === "asc" ? <ArrowUp className="size-3.5" strokeWidth={1.5} /> : s === "desc" ? <ArrowDown className="size-3.5" strokeWidth={1.5} /> : null}</button> : c.label ? c.label : <span className="sr-only">Actions</span>}</TableHead>; })}
           </TableRow></TableHeader>
           <TableBody>{t.getRowModel().rows.map((row) => (
-            <TableRow key={row.id} data-state={row.getIsSelected() ? "selected" : undefined} className={cn("data-[state=selected]:bg-green-wash", row.original.href && "cursor-pointer")} onClick={(e) => { if (row.original.href && !(e.target as HTMLElement).closest("a,button,input,label,[role=dialog]")) router.push(row.original.href); }}>
+            <TableRow key={row.id} data-state={row.getIsSelected() ? "selected" : undefined} className={cn("h-14 data-[state=selected]:bg-green-wash", row.original.href && "cursor-pointer")} onClick={(e) => { if (row.original.href && !(e.target as HTMLElement).closest("a,button,input,label,[role=dialog]")) router.push(row.original.href); }}>
               {bulk && <TableCell><Checkbox aria-label="Select row" checked={row.getIsSelected()} onCheckedChange={(v) => row.toggleSelected(!!v)} /></TableCell>}
               {cols.map((c) => <TableCell key={c.key} className={cn(end(c) && "text-right", c.type === "node" && "text-right", c.hideOnPhone && "hidden md:table-cell")}>{cell(c, row.original)}</TableCell>)}
             </TableRow>))}</TableBody>
         </Table>
         {footer && <div className="border-t px-3 py-3 text-sm">{footer}</div>}
       </div>
+      {picked.length > 0 && bulk && <div className="sticky bottom-4 z-10 mt-3 flex min-h-12 flex-wrap items-center gap-2 rounded-lg bg-ink px-4 py-2 text-sm text-paper shadow-float"><span className="mr-2">{picked.length} selected</span>{bulk(picked, () => setSel({}))}<button className="ml-auto text-sm underline underline-offset-3" onClick={() => setSel({})}>Clear</button></div>}
       {pages > 1 && <div className="mt-3 flex items-center justify-end gap-2 text-sm text-ink-3"><span className="mr-2">Page {pi + 1} of {pages}</span><Button size="icon-sm" variant="outline" aria-label="Previous page" disabled={!t.getCanPreviousPage()} onClick={() => t.previousPage()}><ChevronLeft strokeWidth={1.5} /></Button><Button size="icon-sm" variant="outline" aria-label="Next page" disabled={!t.getCanNextPage()} onClick={() => t.nextPage()}><ChevronRight strokeWidth={1.5} /></Button></div>}
     </div>
   );

@@ -2,7 +2,7 @@ import type { TemplateType } from "@/server/db/schema";
 
 export type FieldConfig = { key: string; label: string; show: boolean };
 /** What can sit under the total on a challan, in any order. */
-export const BLOCKS = { pay: "Online payment", instructions: "How to pay", bank: "Bank details", lateFee: "Late fee warning", note: "Note" } as const;
+export const BLOCKS = { instructions: "Paying at the school", pay: "Paying online with the QR code", bank: "Bank details", lateFee: "Late fee warning", note: "Note" } as const;
 export type BlockKey = keyof typeof BLOCKS;
 export type TemplateConfig = {
   design?: "modern"; // absent on versions saved before the redesign, which keep printing the way they did
@@ -44,8 +44,8 @@ export const DEFAULT_CONFIGS: Record<TemplateType, TemplateConfig> = {
     blocks: (Object.keys(BLOCKS) as BlockKey[]).map((key) => ({ key, show: true })),
     title: "Fee challan", copies: ["Student copy", "School copy", "Accounts copy"],
     fields: f({ number: "Challan no", month: "Fee month", studentName: "Student", fatherName: "Father", admissionNo: "Admission no", studentCode: "Student ID", className: "Class", section: "Section", issueDate: "Issue date", dueDate: "Due date" }),
-    sections: { charges: "Charges", amount: "Amount (Rs)", discounts: "Discounts", thisMonth: "This challan", previous: "Previous balance", lateFee: "Late fees in previous balance", total: "Total payable", payBy: "Pay by", online: "Pay online", scan: "Scan this QR code with any banking app", receipt: "Send the receipt on WhatsApp", instructions: "How to pay", bank: "Bank details" },
-    instructions: "Pay at the school office before the due date. Bring this challan with you.",
+    sections: { charges: "Charges", amount: "Amount (Rs)", discounts: "Discounts", thisMonth: "This challan", previous: "Previous balance", lateFee: "Late fees in previous balance", total: "Total payable", instructions: "How to pay", payOnline: "Scan the QR code with any banking app", sendReceipt: "Send the receipt on WhatsApp", bank: "Bank details", notes: "Please note" },
+    instructions: "Pay cash at the school accounts office",
     footerText: "Keep the student copy as your record.",
   },
   receipt: {
@@ -71,9 +71,11 @@ export const DEFAULT_CONFIGS: Record<TemplateType, TemplateConfig> = {
     signature: { ...base.signature, text: "Principal" },
   },
 };
-/** Brings a saved challan config up to the current design. Only used when editing, so nothing already issued changes. */
+/** The standard wording of earlier versions. A school that wrote its own keeps it. */
+const OLD_INSTRUCTIONS = ["Pay at the school office or by bank transfer before the due date. Bring this challan with you.", "Pay at the school office before the due date. Bring this challan with you."];
+/** Brings a saved challan config up to the current design, keeping what the school chose. */
 export function upgrade(type: TemplateType, c: TemplateConfig): TemplateConfig {
   if (type !== "challan") return c;
   const d = DEFAULT_CONFIGS.challan;
-  return { ...c, design: "modern", words: c.words ?? d.words, pay: c.pay ?? d.pay, blocks: [...(c.blocks ?? []), ...d.blocks!.filter((b) => !c.blocks?.some((x) => x.key === b.key))], sections: Object.fromEntries(Object.entries(d.sections).map(([k, x]) => [k, c.sections[k] ?? x])) };
+  return { ...c, design: "modern", instructions: OLD_INSTRUCTIONS.includes(c.instructions) ? d.instructions : c.instructions, words: c.words ?? d.words, pay: c.pay ?? d.pay, blocks: [...(c.blocks ?? []), ...d.blocks!.filter((b) => !c.blocks?.some((x) => x.key === b.key))], sections: Object.fromEntries(Object.entries(d.sections).map(([k, x]) => [k, c.sections[k] ?? x])) };
 }

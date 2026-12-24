@@ -2,6 +2,7 @@ import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import type { DefaultersData, StatementData } from "@/lib/docs/data";
 import { addMonths, formatMonth, monthEnd, monthOf, monthStart } from "@/lib/dates";
 import { phoneKey } from "@/lib/utils";
+import { withoutSlip } from "./staff";
 import * as s from "../db/schema";
 import { can, need, type Ctx } from "../context";
 import { schoolBlock } from "./challans";
@@ -52,9 +53,9 @@ export async function accountBalances(ctx: Ctx, from: string, to: string) {
   }, s.cashbook, { where: sql`${s.cashbook.date} <= ${to}`, groupBy: [s.cashbook.accountId] })]);
   return acc.map((a) => { const x = sums.find((y) => y.id === a.id) ?? { opening: 0, in: 0, out: 0 }; return { id: a.id, name: a.name, kind: a.kind, active: a.active, openingPaisa: x.opening, inPaisa: x.in, outPaisa: x.out, closingPaisa: x.opening + x.in - x.out }; }).filter((a) => a.active || a.closingPaisa || a.inPaisa || a.outPaisa);
 }
-export async function cashbookEntries(ctx: Ctx, from: string, to: string, accountId?: string) {
+export async function cashbookEntries(ctx: Ctx, from: string, to: string, accountId?: string, q?: string) {
   need(ctx, "cashbook.view");
-  return ctx.db.select({ id: s.cashbook.id, date: s.cashbook.date, description: s.cashbook.description, source: s.cashbook.source, account: s.accounts.name, amountPaisa: s.cashbook.amountPaisa, createdAt: s.cashbook.createdAt }, s.cashbook, { join: [[s.accounts, eq(s.accounts.id, s.cashbook.accountId)]], where: and(between(s.cashbook.date, from, to), accountId ? eq(s.cashbook.accountId, accountId) : undefined), orderBy: [desc(s.cashbook.date), desc(s.cashbook.createdAt)], limit: 1000 });
+  return ctx.db.select({ id: s.cashbook.id, date: s.cashbook.date, description: s.cashbook.description, source: s.cashbook.source, account: s.accounts.name, amountPaisa: s.cashbook.amountPaisa, createdAt: s.cashbook.createdAt }, s.cashbook, { join: [[s.accounts, eq(s.accounts.id, s.cashbook.accountId)]], where: and(between(s.cashbook.date, from, to), accountId ? eq(s.cashbook.accountId, accountId) : undefined, q?.trim() ? sql`instr(lower(${s.cashbook.description}), ${q.trim().toLowerCase()}) > 0` : undefined), orderBy: [desc(s.cashbook.date), desc(s.cashbook.createdAt)], limit: 1000 });
 }
 async function feeTotals(ctx: Ctx, from: string, to: string) {
   const r = await ctx.db.select({ kind: s.ledger.kind, v: sql<number>`sum(${s.ledger.amountPaisa})` }, s.ledger, { where: between(s.ledger.date, from, to), groupBy: [s.ledger.kind] }), v = (k: string) => r.find((x) => x.kind === k)?.v ?? 0;
@@ -88,18 +89,23 @@ export async function statement(ctx: Ctx, from: string, to: string): Promise<Sta
 export async function dashboard(ctx: Ctx) {
   need(ctx, "students.view");
   const m = monthOf(ctx.today), from = monthStart(m), to = monthEnd(m), fin = can(ctx, "reports.view"), start = monthStart(addMonths(m, -5));
-  const [students, classes, staff, trend, st, pending, recent, checklist] = await Promise.all([
+  const bills = can(ctx, "challans.manage"), t = ctx.db.tenantId;
+  const [students, classes, staff, trend, st, pending, recent, checklist, drafts, unbilled, overdue, slips] = await Promise.all([
     ctx.db.count(s.students, eq(s.students.status, "active")),
     ctx.db.select({ v: sql<number>`count(*)` }, s.classes, { join: [[s.academicSessions, eq(s.academicSessions.id, s.classes.sessionId)]], where: and(eq(s.classes.active, true), eq(s.academicSessions.status, "active")) }).then((r) => r[0].v),
     ctx.db.count(s.staff, eq(s.staff.status, "active")),
     fin ? ctx.db.select({ month: sql<string>`substr(${s.ledger.date}, 1, 7)`, billed: sql<number>`sum(case when ${s.ledger.kind} in ('challan','late_fee','void') then ${s.ledger.amountPaisa} else 0 end)`, received: sql<number>`-sum(case when ${s.ledger.kind} in ('payment','payment_reversal') then ${s.ledger.amountPaisa} else 0 end)` }, s.ledger, { where: between(s.ledger.date, start, to), groupBy: [sql`substr(${s.ledger.date}, 1, 7)`] }) : null,
     fin ? statement(ctx, from, to) : null, can(ctx, "payments.approve") ? ctx.db.count(s.payments, eq(s.payments.state, "PENDING")) : 0,
-    can(ctx, "audit.view") ? ctx.db.list(s.auditLog, { orderBy: desc(s.auditLog.createdAt), limit: 8 }) : [],
+    can(ctx, "audit.view") ? ctx.db.list(s.auditLog, { orderBy: desc(s.auditLog.createdAt), limit: 6 }) : [],
     can(ctx, "settings.manage") && !ctx.settings.checklistDismissed ? Promise.all([ctx.db.count(s.auditLog, sql`${s.auditLog.action} like 'component.%'`), ctx.db.count(s.templateVersions, sql`${s.templateVersions.version} > 1`)]) : null,
+    bills ? ctx.db.count(s.challans, and(eq(s.challans.lifecycle, "DRAFT"), eq(s.challans.month, m))) : 0,
+    bills ? ctx.db.count(s.students, and(eq(s.students.status, "active"), sql`not exists (select 1 from challans c where c.tenant_id = ${t} and c.student_id = students.id and c.month = ${m} and c.lifecycle <> 'VOID')`)) : 0,
+    fin ? ctx.db.count(s.challans, and(eq(s.challans.lifecycle, "ISSUED"), sql`${s.challans.dueDate} < ${ctx.today}`, sql`${s.challans.netPaisa} > coalesce((select sum(a.amount_paisa) from payment_allocations a where a.tenant_id = ${t} and a.challan_id = challans.id), 0)`)) : 0,
+    can(ctx, "staff.manage") ? ctx.db.count(s.staff, withoutSlip(ctx, m)) : 0,
   ]);
   const months = Array.from({ length: 6 }, (_, i) => addMonths(m, i - 5)), acc = async () => (st ? accountBalances(ctx, from, to) : []), a = await acc();
   return {
-    month: m, students, classes, staff, pending, recent, st, cashPaisa: a.filter((x) => x.kind === "cash").reduce((t, x) => t + x.closingPaisa, 0), bankPaisa: a.filter((x) => x.kind === "bank").reduce((t, x) => t + x.closingPaisa, 0),
+    month: m, students, classes, staff, recent, st, todo: { pending, drafts, unbilled, overdue, slips }, cashPaisa: a.filter((x) => x.kind === "cash").reduce((t, x) => t + x.closingPaisa, 0), bankPaisa: a.filter((x) => x.kind === "bank").reduce((t, x) => t + x.closingPaisa, 0),
     trend: trend && months.map((k) => { const r = trend.find((x) => x.month === k); return { month: k, billed: r?.billed ?? 0, received: r?.received ?? 0 }; }),
     checklist: checklist && { logo: !!ctx.school.logoKey, components: checklist[0] > 0, layout: checklist[1] > 0, class: classes > 0, student: students > 0 },
   };

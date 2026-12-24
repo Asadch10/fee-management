@@ -18,6 +18,9 @@ export function dueDateFor(month: string, day: number): string {
   const last = Number(monthEnd(month).slice(8));
   return `${month}-${String(Math.min(Math.max(1, day), last)).padStart(2, "0")}`;
 }
+/** The usual due date, or a week from today when that day has already gone. */
+export const nextDueDate = (month: string, day: number, today: string) => { const d = dueDateFor(month, day); return d < today ? addDays(today, 7) : d; };
+export const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000);
 const M = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 export const formatMonth = (m: string) => `${M[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 export const formatMonthShort = (m: string) => M[Number(m.slice(5, 7)) - 1].slice(0, 3);
