@@ -15,6 +15,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { QrUpload } from "./qr-upload";
 
 export type Option = { value: string; label: string; group?: string };
 export type FieldDef = { name: string; label: string; type?: "text" | "email" | "password" | "tel" | "money" | "percent" | "number" | "date" | "month" | "textarea" | "select" | "switch" | "file"; options?: Option[]; empty?: string; hint?: string; half?: boolean; upload?: string; show?: (v: Record<string, unknown>) => boolean; optional?: boolean; autoComplete?: string };
@@ -54,6 +55,7 @@ export function Fields({ form, fields, idp }: { form: UseFormReturn<FieldValues>
     return <div key={f.name} className={cn("min-w-0", !f.half && "sm:col-span-2")}><Label htmlFor={id} optional={f.optional}>{f.label}</Label>
       {f.type === "select" ? <Select {...reg} {...aria} options={f.options ?? []} empty={f.empty} />
         : f.type === "textarea" ? <Textarea rows={3} {...reg} {...aria} />
+          : f.type === "file" && f.upload === "qr" ? <QrUpload id={id} value={(at(v, f.name) as string | null) || null} onDone={(x) => { form.setValue(f.name, x, { shouldDirty: true, shouldValidate: !!err }); if (!x) form.setValue("showQr", false); else form.setValue("showQr", true); }} />
           : f.type === "file" ? <Upload id={id} kind={f.upload!} value={f.name.endsWith("Key") ? "key" : "id"} onDone={(x) => form.setValue(f.name, x, { shouldDirty: true, shouldValidate: !!err })} />
             : f.type === "money" ? <div className="relative"><span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-ink-3">Rs</span><Input inputMode="decimal" className="tabular pl-9" {...reg} {...aria} /></div>
               : f.type === "percent" ? <div className="relative"><Input inputMode="decimal" className="tabular pr-8" {...reg} {...aria} /><span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-ink-3">%</span></div>

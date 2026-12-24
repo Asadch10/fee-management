@@ -5,9 +5,9 @@ import * as s from "./db/schema";
 import { commit, need, type Ctx } from "./context";
 import type { Permission } from "@/lib/permissions";
 
-type Kind = "logo" | "signature" | "photo" | "proof" | "receipt";
+type Kind = "logo" | "signature" | "photo" | "proof" | "receipt" | "qr";
 const RULES: Record<Kind, { max: number; pdf: boolean; perms: Permission[] }> = {
-  logo: { max: 1_000_000, pdf: false, perms: ["settings.manage"] }, signature: { max: 1_000_000, pdf: false, perms: ["settings.manage"] },
+  logo: { max: 1_000_000, pdf: false, perms: ["settings.manage"] }, signature: { max: 1_000_000, pdf: false, perms: ["settings.manage"] }, qr: { max: 2_000_000, pdf: false, perms: ["settings.manage"] },
   photo: { max: 2_000_000, pdf: false, perms: ["students.manage", "staff.manage"] }, proof: { max: 5_242_880, pdf: true, perms: ["payments.record"] }, receipt: { max: 5_242_880, pdf: true, perms: ["expenses.manage"] },
 };
 /** The type comes from the file's first bytes, never from its name or the browser. */
@@ -33,5 +33,5 @@ export async function saveUpload(ctx: Ctx, kind: Kind, name: string, bytes: Uint
   const used = same.find((x) => x.date);
   return { id, key, name, warning: used ? `This file is already attached to ${used.receipt ? `receipt ${used.receipt}` : `a payment dated ${used.date}`}` : null };
 }
-/** Which permission opens each kind of stored file. Logos and signatures are open to everyone in the school. */
-export const READ: Record<string, Permission[]> = { logo: [], signature: [], photo: ["students.view", "staff.view"], proof: ["payments.view"], receipt: ["expenses.manage", "reports.view"] };
+/** Which permission opens each kind of stored file. Logos, signatures and payment QR codes are open to everyone in the school. */
+export const READ: Record<string, Permission[]> = { logo: [], signature: [], qr: [], photo: ["students.view", "staff.view"], proof: ["payments.view"], receipt: ["expenses.manage", "reports.view"] };

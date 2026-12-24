@@ -12,6 +12,7 @@ Live demo: https://maktab.maktabfees.workers.dev
 - **Students and families.** Admission with guardians, encrypted CNIC, photo and custom fields. Siblings are suggested from shared details, and a person confirms the link. Promotion, withdrawal and full history are kept.
 - **Fees.** Components, packages and discounts. A change to a student's fee takes effect from a chosen month, and earlier months keep the fee they had.
 - **Challans.** Generated for a class or the whole school as drafts, reviewed, then issued. An issued challan is frozen. A mistake is voided and reissued under a new number. Challans print as student, school and bank copies on one A4 sheet, or as a PDF.
+- **Payment details on the challan.** Upload the QR code from your banking app, or a screenshot of it, and Maktab finds the code and crops it. Switches decide which QR codes and account numbers print. A WhatsApp number for payment screenshots can print in small under them.
 - **Templates.** Edit colours, wording, fields and copies with a live preview. Every save is a new version, and old documents reprint with the version they were issued with.
 - **Payments.** Part payments, several payments per challan, reference numbers and proof. Payments above the school's limit wait for a second person. Receipts are numbered. A mistake is reversed, never edited.
 - **Fee recovery.** Who owes, for which months and since when, with filters, Excel and a printable defaulter list.
@@ -109,7 +110,7 @@ Back up `CNIC_KEY`. Without it, stored CNIC numbers cannot be read.
 
 ## Limits to know about
 
-- Before printing for parents, print one challan on your own printer at 100% scale and check the three copies and cut lines.
+- Before printing for parents, print one challan on your own printer at 100% scale and check the three copies and cut lines. Scan a printed QR code with a phone and check that it opens your own account.
 - PDFs use a Latin font, so Urdu text does not print yet.
 - Up to 60 challans can be printed or downloaded at a time.
-- Out of scope in this version: online payment, a parent portal, SaaS billing, Urdu, offline use and importing existing data.
+- Out of scope in this version: taking payments online (a printed QR code pays the school directly, and the office records it), a parent portal, SaaS billing, Urdu, offline use and importing existing data.

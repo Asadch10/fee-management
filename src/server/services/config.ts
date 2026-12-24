@@ -28,7 +28,11 @@ export async function saveListItem(ctx: Ctx, kind: ListKind, id: string | null, 
   need(ctx, "settings.manage");
   const L = LISTS[kind], table = L.table as unknown as typeof s.expenseCategories, data = L.schema.parse(input) as Record<string, unknown> & { name?: string; label?: string };
   const label = String(data.name ?? data.label);
-  if (kind === "method") await ctx.db.get(s.accounts, String(data.accountId), "Account");
+  if (kind === "method") {
+    await ctx.db.get(s.accounts, String(data.accountId), "Account");
+    if (data.qrKey && !(await ctx.db.find(s.files, and(eq(s.files.key, String(data.qrKey)), eq(s.files.kind, "qr"))!))) throw new AppError("Upload the QR code again");
+    if (data.showQr && data.active && (await ctx.db.list(s.paymentMethods, { where: and(eq(s.paymentMethods.showQr, true), eq(s.paymentMethods.active, true)) })).filter((m) => m.id !== id).length >= 3) throw new AppError("A challan has room for three QR codes. Turn one off first.");
+  }
   if (kind === "package") {
     const known = new Set((await ctx.db.list(s.feeComponents)).map((c) => c.id));
     if ((data.items as s.FeeItem[]).some((i) => !known.has(i.componentId))) throw new AppError("Unknown fee component");

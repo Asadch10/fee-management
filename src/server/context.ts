@@ -1,7 +1,7 @@
 import { TEACHER_ALLOWED, type Permission } from "@/lib/permissions";
 import { todayIn } from "@/lib/dates";
 import { AppError, newId } from "@/lib/utils";
-import type { Settings } from "@/lib/settings";
+import { DEFAULT_SETTINGS, type Settings } from "@/lib/settings";
 import { auditLog, type tenants } from "./db/schema";
 import type { Stmt, TenantDb } from "./db/tenant-db";
 import type { FileStore } from "./storage";
@@ -14,7 +14,7 @@ export type Ctx = {
 };
 export function makeCtx(o: Omit<Ctx, "settings" | "today" | "permissions"> & { permissions: string[]; now?: number }): Ctx {
   const allowed = o.role.key === "teacher" ? o.permissions.filter((p) => TEACHER_ALLOWED.includes(p as Permission)) : o.permissions;
-  return { ...o, permissions: new Set(allowed), settings: o.school.settings, today: todayIn(o.school.timezone, o.now) };
+  return { ...o, permissions: new Set(allowed), settings: { ...DEFAULT_SETTINGS, ...o.school.settings }, today: todayIn(o.school.timezone, o.now) };
 }
 export const can = (ctx: Ctx, p: Permission) => ctx.permissions.has(p);
 /** Called first in every service function, so no route can forget it. */

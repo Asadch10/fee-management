@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { DEFAULT_CONFIGS } from "@/lib/docs/config";
+import { sampleChallan } from "@/lib/docs/sample";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import * as s from "@/server/db/schema";
@@ -5,7 +8,7 @@ import type { Orm } from "@/server/db/tenant-db";
 import { balances, issueChallans, lateFeeCandidates, paidByChallan, recordPrint, runLateFees, updateDraft, voidChallan } from "@/server/services/challans";
 import { adjustLedger, decidePayment, reversePayment } from "@/server/services/payments";
 import { saveTemplate, latestVersion } from "@/server/services/templates";
-import { saveSettings } from "@/server/services/config";
+import { saveListItem, saveSettings } from "@/server/services/config";
 import { changeFees, linkFamily, unlinkFamily } from "@/server/services/students";
 import { layoutChallan } from "@/lib/docs/layout";
 import { renderPdf } from "@/lib/docs/pdf";
@@ -49,6 +52,22 @@ describe("challans", () => {
     expect([...(await recordPrint(h.owner, [c.id]))]).toEqual([]); expect([...(await recordPrint(h.owner, [c.id]))]).toEqual([c.id]);
     expect(JSON.stringify(layoutChallan(v2.config, c2.snapshot!, c2.number!, { duplicate: true }))).toContain("Duplicate");
     expect((await renderPdf(layoutChallan(v2.config, c2.snapshot!, c2.number!), async () => null, "x")).slice(0, 4)).toEqual(new Uint8Array([37, 80, 68, 70]));
+  });
+  it("prints challans from before the redesign exactly as they were", async () => {
+    const { design: _d, blocks: _b, pay: _p, words: _w, ...old } = DEFAULT_CONFIGS.challan, snap = sampleChallan({ name: "Iqra Model School", address: "Street 7, Gulberg, Lahore", phone: "042 3571 0000", email: "", logoKey: "a/logo/b.png", signatureKey: null });
+    expect(createHash("sha256").update(JSON.stringify(layoutChallan(old, snap, "CH-1"))).digest("hex")).toBe("c688f6edd07deb566b3a933efeb95f0e14e080a6e536013bd8cc263a789505d0");
+  });
+  it("prints payment details, and an issued challan keeps the ones it had", async () => {
+    const o = h.owner, m = (await o.db.list(s.paymentMethods)).find((x) => x.name === "JazzCash")!, base = { name: m.name, accountId: m.accountId, requiresReference: true, requiresProof: true, active: true }, key = `${h.tenantId}/qr/one.png`;
+    await expect(saveListItem(o, "method", m.id, { ...base, showOnChallan: true })).rejects.toThrow(); await expect(saveListItem(o, "method", m.id, { ...base, showQr: true })).rejects.toThrow();
+    await expect(saveListItem(o, "method", m.id, { ...base, qrKey: "someone-else/qr/x.png", showQr: true })).rejects.toThrow(/Upload the QR code again/);
+    await o.db.batch([o.db.insert(s.files, { id: "qr-1", key, kind: "qr", name: "qr.png", mime: "image/png", size: 1, hash: "h", uploadedBy: "u" })]);
+    await saveListItem(o, "method", m.id, { ...base, accountTitle: "School Account", accountNumber: "0300 1112223", showOnChallan: true, qrKey: key, showQr: true });
+    const c = await issued(h, await admit(h, { name: "Pays Online" })), v = (await o.db.get(s.templateVersions, c.templateVersionId!)).config, out = JSON.stringify(layoutChallan(v, c.snapshot!, c.number!));
+    expect(out).toContain("0300 1112223"); expect(out).toContain(key);
+    await saveListItem(o, "method", m.id, { ...base, accountNumber: "0999 9999999", showOnChallan: true, qrKey: null, showQr: false });
+    const again = await o.db.get(s.challans, c.id); expect(JSON.stringify(layoutChallan(v, again.snapshot!, again.number!))).toBe(out);
+    await saveListItem(o, "method", m.id, base);
   });
   it("voids and reissues with a new number, leaving the original alone", async () => {
     const c = await issued(h, st), next = await voidChallan(h.owner, { challanId: c.id, reason: "Wrong fee", reissue: true });

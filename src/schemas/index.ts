@@ -38,7 +38,13 @@ export const discountSchema = z.object({
 });
 export const nameSchema = z.object({ name: text("a name", 60), active: z.boolean().default(true) });
 export const accountSchema = z.object({ name: text("a name", 60), kind: z.enum(["cash", "bank"]), active: z.boolean().default(true) });
-export const methodSchema = z.object({ name: text("a name", 60), accountId: id, requiresReference: z.boolean(), requiresProof: z.boolean(), active: z.boolean().default(true) });
+export const methodSchema = z.object({ name: text("a name", 60), accountId: id, requiresReference: z.boolean(), requiresProof: z.boolean(), active: z.boolean().default(true),
+  accountTitle: optional(80), accountNumber: optional(40), showOnChallan: z.boolean().default(false), qrKey: optional(200), showQr: z.boolean().default(false),
+}).superRefine((v, ctx) => {
+  if (v.showOnChallan && !v.accountNumber) ctx.addIssue({ code: "custom", path: ["accountNumber"], message: "Enter the number parents should pay to" });
+  if (v.showQr && !v.qrKey) ctx.addIssue({ code: "custom", path: ["qrKey"], message: "Upload the QR code first" });
+});
+export const whatsappSchema = z.object({ number: z.union([z.literal(""), phone]), show: z.boolean() }).refine((v) => !v.show || !!v.number, { path: ["number"], message: "Enter the WhatsApp number" });
 export const customFieldSchema = z.object({
   target: z.enum(["student", "staff"]), label: text("a label", 60), type: z.enum(["text", "number", "date", "dropdown", "yesno"]),
   options: z.string().max(500).default("").transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean)).or(z.array(z.string())), required: z.boolean(), active: z.boolean().default(true),
@@ -99,6 +105,8 @@ export const rolloverSchema = z.object({
 
 const short = z.string().max(200), long = z.string().max(800);
 export const templateConfigSchema = z.object({
+  design: z.literal("modern").optional(), words: z.boolean().optional(), pay: z.object({ qrMm: whole(18, 40), firstCopyOnly: z.boolean() }).optional(),
+  blocks: z.array(z.object({ key: z.enum(["pay", "instructions", "bank", "lateFee", "note"]), show: z.boolean() })).max(5).refine((b) => new Set(b.map((x) => x.key)).size === b.length, "Each part can appear once").optional(),
   accent: z.string().regex(/^#[0-9a-f]{6}$/i), logo: z.object({ show: z.boolean(), position: z.enum(["left", "center", "right"]), sizeMm: whole(8, 30) }),
   schoolName: short, schoolAddress: z.string().max(300), headerText: short, title: text("a title", 60),
   fields: z.array(z.object({ key: z.string().max(40), label: text("a label", 40), show: z.boolean() })).max(20),

@@ -1,5 +1,7 @@
 import type { ChallanDiscount, ChallanLine } from "@/server/db/schema";
 export type SchoolBlock = { name: string; address: string; phone: string; email: string; logoKey: string | null; signatureKey: string | null };
+/** How parents can pay from a phone: account details, QR codes, and where to send the screenshot. */
+export type PaymentBlock = { methods: { name: string; title: string; number: string; qrKey: string | null }[]; whatsapp: string };
 /** Everything a challan prints. Written once when it is issued and never read back from live tables. */
 export type ChallanSnapshot = {
   school: SchoolBlock;
@@ -8,6 +10,7 @@ export type ChallanSnapshot = {
   lines: ChallanLine[]; discounts: ChallanDiscount[];
   netPaisa: number; previousPaisa: number; lateFeePaisa: number; totalPaisa: number;
   lateFeeText: string; notes: string;
+  payment?: PaymentBlock; // absent on challans issued before payment details existed
 };
 export type ReceiptSnapshot = {
   school: SchoolBlock; date: string; studentName: string; fatherName: string; admissionNo: string; className: string;

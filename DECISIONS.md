@@ -30,6 +30,11 @@ Choices the specification did not settle, and why. Change any of them by changin
 - **Two or three copies print side by side on landscape A4. One copy prints portrait.**
 - **The first print is unmarked. Later ones say "Duplicate".**
 - **PDFs use Helvetica.** Characters outside Latin-1 print as "?". Urdu needs an embedded font, which would also make the app larger.
+- **The new challan design is a new template version.** Challans issued before it reprint exactly as they were.
+- **Payment details are frozen when a challan is issued,** like the student and the fees. Changing a QR code or WhatsApp number affects challans issued after that. To update an issued one, void and reissue it.
+- **An uploaded QR code is read before it is saved.** A picture without a readable code is refused, and a phone screenshot is cropped to the code. Maktab cannot tell whose account it belongs to, so scan it once.
+- **At most three QR codes print on a challan,** so each stays large enough to scan.
+- **Pre-printed forms do not print payment details,** because their boxes are fixed.
 - **Printing is limited to 60 challans at a time** to stay within Workers' limits.
 
 ## Access

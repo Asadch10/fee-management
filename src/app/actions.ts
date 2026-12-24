@@ -66,6 +66,7 @@ export const moveListItem = act(z.object({ kind: z.string().refine(config.isList
 export const saveProfile = act(v.profileSchema, async (c, i) => fresh(await config.saveProfile(c, await orm(), i)));
 export const saveNumbering = act(v.numberingSchema, async (c, i) => fresh(await config.saveSettings(c, await orm(), { numbering: i }, "settings.numbering")));
 export const saveBilling = act(v.billingSchema, async (c, i) => fresh(await config.saveSettings(c, await orm(), i, "settings.billing")));
+export const saveWhatsapp = act(v.whatsappSchema, async (c, i) => fresh(await config.saveSettings(c, await orm(), { whatsapp: i }, "settings.whatsapp")));
 export const saveDashboard = act(z.object({ cards: z.array(z.string()), actions: z.array(z.string()) }), async (c, i) => fresh(await config.saveSettings(c, await orm(), { dashboard: { cards: i.cards.filter((k) => k in DASHBOARD_CARDS), actions: i.actions.filter((k) => k in DASHBOARD_ACTIONS) } }, "settings.dashboard")));
 export const dismissChecklist = act(z.object({}), async (c) => fresh(await config.saveSettings(c, await orm(), { checklistDismissed: true }, "settings.checklist")));
 export const resetSettings = act(z.object({ key: z.enum(["numbering", "billing", "dashboard"]) }), async (c, i) => fresh(await config.resetSettings(c, await orm(), i.key)));

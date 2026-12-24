@@ -2,8 +2,8 @@
  * so the preview, the printout and the PDF cannot drift apart, and a reprint is a pure function of its snapshot. */
 import { formatAmount, formatMoney, rupeesInWords } from "../money";
 import { formatDate, formatMonth } from "../dates";
-import type { TemplateConfig } from "./config";
-import type { ChallanSnapshot, DefaultersData, ReceiptSnapshot, SchoolBlock, StatementData, VoucherSnapshot } from "./data";
+import { DEFAULT_CONFIGS, type TemplateConfig } from "./config";
+import type { ChallanSnapshot, DefaultersData, PaymentBlock, ReceiptSnapshot, SchoolBlock, StatementData, VoucherSnapshot } from "./data";
 
 export type Item =
   | { t: "text"; x: number; y: number; pt: number; text: string; bold?: boolean; align?: "start" | "middle" | "end"; color: string }
@@ -134,6 +134,83 @@ function challanCopy(c: TemplateConfig, s: ChallanSnapshot, number: string, copy
   }
   return { items: p.items, bottom: y };
 }
+/* The current design. The one above still prints every challan issued with an older template version, and pre-printed forms. */
+const sec = (c: TemplateConfig, k: string) => c.sections[k] ?? DEFAULT_CONFIGS.challan.sections[k] ?? "";
+function shrink(s: string, max: number, pt: number, min: number, bold = false) { let q = pt; while (q > min && textWidth(s, q, bold) > max) q -= 0.4; return { text: fit(s, max, q, bold), pt: q }; }
+function payPanel(p: Pen, c: TemplateConfig, pay: PaymentBlock, x: number, y: number, iw: number, k: number): number {
+  const top = y, r = x + iw, q = Math.max(18, (c.pay?.qrMm ?? 26) * Math.max(k, 0.8)) / k, qrs = pay.methods.filter((m) => m.qrKey).slice(0, 3), rest = pay.methods.filter((m) => !qrs.includes(m));
+  if (pay.methods.length) { p.text(x + 3, y + 5, 8, sec(c, "pay"), { bold: true, color: p.accent }); y += 7.5; }
+  if (qrs.length === 1) {
+    const m = qrs[0], tx = x + q + 6, tw = r - tx - 3, name = shrink(m.name, tw, 10, 7.5, true), num = shrink(m.number, tw, 10, 6.5, true); let cy = y + Math.max(4, q / 2 - 6);
+    p.image(x + 3, y, q, q, m.qrKey!, "start");
+    p.text(tx, cy, name.pt, name.text, { bold: true }); cy += 4.6;
+    if (m.title) for (const l of wrap(m.title, tw, 7.5).slice(0, 2)) { p.text(tx, cy, 7.5, l, { color: SOFT }); cy += 3.4; }
+    if (m.number) p.text(tx, cy + 1.4, num.pt, num.text, { bold: true });
+    y += q + 2.5;
+  } else if (qrs.length) {
+    const cw = (iw - 6) / qrs.length, size = Math.min(q, cw - 4);
+    let low = y;
+    qrs.forEach((m, i) => {
+      const cx = x + 3 + cw * i + cw / 2; let cy = y + size + 3.6;
+      p.image(cx - size / 2, y, size, size, m.qrKey!, "middle");
+      for (const [t, pt, b] of [[m.name, 8.5, true], [m.title, 7, false], [m.number, 8, true]] as const) if (t) { const f = shrink(t, cw - 2, pt, 6, b); p.text(cx, cy, f.pt, f.text, { align: "middle", bold: b, color: b ? INK : SOFT }); cy += 3.5; }
+      low = Math.max(low, cy);
+    });
+    y = low;
+  }
+  for (const [i, m] of rest.entries()) {
+    if (i || qrs.length) p.line(x + 3, y - 0.6, r - 3, y - 0.6);
+    const num = shrink(m.number, iw * 0.55, 8.5, 6.5, true); p.text(x + 3, y + 3.2, 8.5, fit(m.name, iw * 0.4, 8.5, true), { bold: true }); p.text(r - 3, y + 3.2, num.pt, num.text, { bold: true, align: "end" });
+    if (m.title) { p.text(x + 3, y + 6.5, 7, fit(m.title, iw - 6, 7), { color: SOFT }); y += 3.3; }
+    y += 5.6;
+  }
+  if (pay.whatsapp) {
+    p.rect(x, y, iw, 6.4); const n = shrink(pay.whatsapp, iw * 0.36, 8.5, 6.5, true), t = shrink(sec(c, "whatsapp"), iw - 9 - textWidth(n.text, n.pt, true), 7, 5.2);
+    p.text(x + 3, y + 4.1, t.pt, t.text, { color: SOFT }); p.text(r - 3, y + 4.2, n.pt, n.text, { bold: true, align: "end", color: p.accent }); y += 6.4;
+  }
+  for (const [a, b, d, e] of [[x, top, r, top], [x, y, r, y], [x, top, x, y], [r, top, r, y]]) p.line(a, b, d, e, { w: 0.25 });
+  return y;
+}
+/** Drawn on a larger sheet and reduced by k when there is a lot to say, so type and spacing shrink together. QR codes keep their size. */
+function modernCopy(c: TemplateConfig, s: ChallanSnapshot, number: string, copy: string, i: number, x0: number, W: number, H: number, duplicate: boolean, k: number): { items: Item[]; bottom: number } {
+  const p = new Pen(c.accent), w = W / k, h = H / k, m = 7 / k, x = m, r = w - m, iw = w - m * 2;
+  p.text(x, m + 2, 7.5, copy, { color: SOFT }); if (duplicate) p.text(r, m + 2, 7.5, "Duplicate", { bold: true, align: "end", color: "#8a2f2b" });
+  let y = letterhead(p, c, s.school, x, m + 5, iw) + 0.5;
+  const month = c.fields.find((f) => f.key === "month" && f.show);
+  p.rect(x, y, iw, 8.4); p.text(x + 3, y + 5.8, 11, fit(c.title, iw - (month ? 42 : 6), 11, true), { bold: true, color: c.accent }); if (month) p.text(r - 3, y + 5.7, 9, formatMonth(s.month), { bold: true, align: "end" });
+  y += 8.4 + 5.4;
+  const v: Record<string, string> = { number, studentName: s.student.name, fatherName: s.student.fatherName, admissionNo: s.student.admissionNo, studentCode: s.student.code, className: s.student.className, section: s.student.section, issueDate: formatDate(s.issueDate), dueDate: formatDate(s.dueDate) };
+  const due = c.fields.some((f) => f.key === "dueDate" && f.show), cells = c.fields.filter((f) => f.show && f.key !== "dueDate" && v[f.key]), cols = W > 150 ? 4 : 2, cw = (iw - 4 * (cols - 1)) / cols;
+  cells.forEach((f, n) => { const cx = x + (n % cols) * (cw + 4), cy = y + Math.floor(n / cols) * 8.6, val = shrink(v[f.key], cw, 9, 6.8, true); p.text(cx, cy, 6.8, fit(f.label, cw, 6.8), { color: SOFT }); p.text(cx, cy + 3.7, val.pt, val.text, { bold: true }); });
+  y += Math.ceil(cells.length / cols) * 8.6 + 1.6;
+  p.text(x, y, 7.2, sec(c, "charges"), { color: SOFT }); p.text(r, y, 7.2, sec(c, "amount"), { color: SOFT, align: "end" }); p.line(x, y + 1.7, r, y + 1.7, { w: 0.4, color: c.accent }); y += 6.4;
+  const row = (l: string, amt: string, o: { bold?: boolean; soft?: boolean } = {}) => { p.text(x, y, 8.8, fit(l, iw - 28, 8.8, o.bold), { bold: o.bold, color: o.soft ? SOFT : INK }); p.text(r, y, 8.8, amt, { bold: o.bold, align: "end", color: o.soft ? SOFT : INK }); y += 5; };
+  for (const l of s.lines) row(l.label, formatAmount(l.amountPaisa));
+  for (const d of s.discounts) row(d.label, "-" + formatAmount(d.amountPaisa), { soft: true });
+  if (s.previousPaisa) { p.line(x, y - 3.4, r, y - 3.4); y += 0.8; row(sec(c, "thisMonth"), formatAmount(s.netPaisa), { bold: true }); row(sec(c, "previous"), formatAmount(s.previousPaisa)); if (s.lateFeePaisa) row(sec(c, "lateFee"), formatAmount(s.lateFeePaisa), { soft: true }); }
+  y -= 2.4;
+  p.rect(x, y, iw, 9.6, c.accent); const total = formatMoney(s.totalPaisa);
+  p.text(x + 3, y + 6.2, 10, fit(sec(c, "total"), iw - 9 - textWidth(total, 13, true), 10, true), { bold: true, color: "#ffffff" }); p.text(r - 3, y + 6.5, 13, total, { bold: true, align: "end", color: "#ffffff" });
+  y += 9.6 + 4.2;
+  if (due) p.text(x, y, 8.5, `${sec(c, "payBy")} ${formatDate(s.dueDate)}`, { bold: true }); else y -= 3.4;
+  if (c.words !== false) for (const l of wrap(rupeesInWords(s.totalPaisa), iw, 7).slice(0, 2)) { y += 3.4; p.text(x, y, 7, l, { color: SOFT }); }
+  y += 4.6;
+  const block = (title: string, body: string) => {
+    if (!body) return;
+    y += 1.2; if (title) { p.text(x, y, 7.5, title, { bold: true }); y += 3.5; }
+    for (const l of wrap(body, iw, 7.5).slice(0, 6)) { p.text(x, y, 7.5, l, { color: SOFT }); y += 3.4; }
+    y += 1.4;
+  };
+  block("", s.notes);
+  for (const b of c.blocks ?? DEFAULT_CONFIGS.challan.blocks!) {
+    if (!b.show) continue;
+    if (b.key === "pay") { if (s.payment && (s.payment.methods.length || s.payment.whatsapp) && !(c.pay?.firstCopyOnly && i)) y = payPanel(p, c, s.payment, x, y - 1, iw, k) + 4.6; }
+    else if (b.key === "instructions") block(sec(c, "instructions"), c.instructions); else if (b.key === "bank") block(sec(c, "bank"), c.bankDetails); else if (b.key === "lateFee") block("", s.lateFeeText); else block("", c.note);
+  }
+  signature(p, c, s.school, r, h - m - 7);
+  if (c.footerText) p.text(x, h - m + 1, 7, fit(c.footerText, iw, 7), { color: SOFT });
+  return { bottom: y * k, items: p.items.map((t): Item => t.t === "line" ? { ...t, x1: t.x1 * k + x0, x2: t.x2 * k + x0, y1: t.y1 * k, y2: t.y2 * k, w: t.w * k } : t.t === "text" ? { ...t, x: t.x * k + x0, y: t.y * k, pt: t.pt * k } : { ...t, x: t.x * k + x0, y: t.y * k, w: t.w * k, h: t.h * k }) };
+}
 export function layoutChallan(c: TemplateConfig, s: ChallanSnapshot, number: string, o: { duplicate?: boolean; copy?: number } = {}): Page[] {
   const copies = o.copy !== undefined ? [c.copies[o.copy] ?? c.copies[0]] : c.copies;
   const pre = c.page.layout === "preprinted" && o.copy === undefined;
@@ -142,6 +219,13 @@ export function layoutChallan(c: TemplateConfig, s: ChallanSnapshot, number: str
   const cfg = pre ? c : { ...c, page: { ...c.page, layout: "a4" as const } };
   const items: Item[] = [];
   copies.forEach((copy, i) => {
+    if (c.design === "modern" && !pre) {
+      let m = modernCopy(cfg, s, number, copy, o.copy ?? i, i * w, w, H, !!o.duplicate, 1);
+      for (const k of [0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55]) { if (m.bottom <= H - 20) break; m = modernCopy(cfg, s, number, copy, o.copy ?? i, i * w, w, H, !!o.duplicate, k); }
+      items.push(...m.items);
+      if (i > 0) items.push({ t: "line", x1: i * w, y1: 0, x2: i * w, y2: H, w: 0.25, color: SOFT, dash: true });
+      return;
+    }
     let best = challanCopy(cfg, s, number, copy, i * w, w, H, !!o.duplicate, 1);
     for (const k of [0.92, 0.84, 0.76, 0.68]) { if (best.bottom <= H - 30) break; best = challanCopy(cfg, s, number, copy, i * w, w, H, !!o.duplicate, k); }
     items.push(...best.items);
